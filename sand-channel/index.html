@@ -84,6 +84,57 @@ var LEVELS = [
   jars: [{ x0: 45, x1: 74, acc: [Y, B], target: 400, mix: true, needEach: 120 }],
   budget: 1100, hint: [[30, 46], [30, 64], [58, 92], [60, 100], [60, 150]],
   sol: [{ d: [[30, 46], [30, 64], [58, 92]] }, { d: [[90, 46], [90, 64], [62, 92]] }, { d: [[60, 88], [60, 152]] }, { t: 0 }, { t: 1 }, { w: 'q' }]
+ },
+ { // L7 layered source around a central rock
+  dirt: [[0, 45, 119, 150, 1]], rocks: [[44, 96, 76, 112]],
+  srcs: [{ x: 60, layers: [{ c: B, n: 480 }, { c: Y, n: 480 }] }],
+  jars: [{ x0: 6, x1: 35, acc: [Y], target: 400 }, { x0: 84, x1: 113, acc: [B], target: 400 }],
+  budget: 1400,
+  sol: [{ d: [[60, 40], [60, 64], [84, 92], [98, 152]] }, { t: 0 }, { w: 'q' }, { d: [[60, 62], [60, 80], [36, 104], [22, 152]] }, { t: 0 }, { w: 'q' }]
+ },
+ { // L8 three-layer source: re-route the flow between layers
+  dirt: [[0, 45, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 60, layers: [{ c: R, n: 480 }, { c: G, n: 480 }, { c: B, n: 480 }] }],
+  jars: [{ x0: 4, x1: 33, acc: [G], target: 400 }, { x0: 45, x1: 74, acc: [B], target: 400 }, { x0: 86, x1: 115, acc: [R], target: 400 }],
+  budget: 1700,
+  sol: [{ d: [[60, 40], [60, 70], [100, 152]] }, { t: 0 }, { w: 'q' }, { d: [[60, 68], [60, 104], [20, 152]] }, { t: 0 }, { w: 'q' },
+        { d: [[60, 102], [60, 152]] }, { t: 0 }, { w: 'q' }]
+ },
+ { // L9 four colors fan out from a narrow cluster of valves
+  dirt: [[0, 50, 119, 150, 1]], rocks: [[28, 112, 32, 150], [58, 112, 62, 150], [88, 112, 92, 150]],
+  srcs: [{ x: 33, layers: [{ c: R, n: 480 }] }, { x: 51, layers: [{ c: G, n: 480 }] }, { x: 69, layers: [{ c: B, n: 480 }] }, { x: 87, layers: [{ c: Y, n: 480 }] }],
+  jars: [{ x0: 3, x1: 26, acc: [R], target: 360 }, { x0: 34, x1: 56, acc: [G], target: 360 }, { x0: 64, x1: 86, acc: [B], target: 360 }, { x0: 94, x1: 116, acc: [Y], target: 360 }],
+  budget: 2300,
+  sol: [{ d: [[33, 46], [33, 60], [14, 152]] }, { d: [[51, 46], [51, 100], [45, 152]] }, { d: [[69, 46], [69, 100], [75, 152]] }, { d: [[87, 46], [87, 60], [106, 152]] },
+        { t: 0 }, { t: 1 }, { t: 2 }, { t: 3 }, { w: 'q' }]
+ },
+ { // L10 split and mix: yellow goes to its jar first, then joins blue in the green jar
+  dirt: [[0, 50, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 30, layers: [{ c: Y, n: 480 }, { c: Y, n: 300 }] }, { x: 90, layers: [{ c: B, n: 400 }] }],
+  jars: [{ x0: 4, x1: 30, acc: [Y], target: 400 }, { x0: 50, x1: 79, acc: [Y, B], target: 400, mix: true, needEach: 120 }],
+  budget: 1500,
+  sol: [{ d: [[30, 46], [30, 60], [16, 152]] }, { t: 0 }, { w: 'q' },
+        { d: [[30, 58], [30, 90], [62, 124], [62, 152]] }, { d: [[90, 46], [90, 90], [68, 124], [66, 152]] }, { t: 0 }, { t: 1 }, { w: 'q' }]
+ },
+ { // L11 rock lanes, mirrored and tighter
+  dirt: [[0, 50, 119, 150, 1]],
+  rocks: [[81, 78, 111, 96], [49, 92, 69, 108], [7, 104, 35, 120]],
+  srcs: [{ x: 97, layers: [{ c: B, n: 520 }] }, { x: 59, layers: [{ c: Y, n: 520 }] }, { x: 21, layers: [{ c: R, n: 520 }] }],
+  jars: [{ x0: 84, x1: 113, acc: [B], target: 400 }, { x0: 45, x1: 74, acc: [Y], target: 400 }, { x0: 6, x1: 35, acc: [R], target: 400 }],
+  budget: 1850,
+  sol: [
+   { d: [[97, 46], [97, 52], [73, 76], [73, 100], [97, 124], [99, 152]] },
+   { d: [[59, 46], [59, 66], [39, 86], [39, 112], [59, 132], [59, 152]] },
+   { d: [[21, 46], [21, 88], [3, 106], [3, 124], [19, 140], [21, 152]] },
+   { t: 0 }, { t: 1 }, { t: 2 }, { w: 'q' }]
+ },
+ { // L12 finale: both sources feed their own jar, then both are re-routed into the shared green jar
+  dirt: [[0, 50, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 30, layers: [{ c: Y, n: 460 }, { c: Y, n: 300 }] }, { x: 90, layers: [{ c: B, n: 460 }, { c: B, n: 300 }] }],
+  jars: [{ x0: 4, x1: 27, acc: [Y], target: 380 }, { x0: 46, x1: 73, acc: [Y, B], target: 400, mix: true, needEach: 150 }, { x0: 92, x1: 115, acc: [B], target: 380 }],
+  budget: 1900,
+  sol: [{ d: [[30, 46], [30, 60], [15, 152]] }, { d: [[90, 46], [90, 60], [104, 152]] }, { t: 0 }, { t: 1 }, { w: 'q' },
+        { d: [[30, 58], [30, 90], [56, 124], [56, 152]] }, { d: [[90, 58], [90, 90], [64, 124], [64, 152]] }, { t: 0 }, { t: 1 }, { w: 'q' }]
  }
 ];
 
