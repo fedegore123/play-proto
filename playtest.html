@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Плейтест</title>
+<style>
+:root{--bg:#12152a;--card:#1c2140;--line:#2f3560;--tx:#f1f2fb;--mut:#a3a9cc;--acc:#7c8cff;--ok:#3ecf8e}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,Segoe UI,Arial}
+.screen{display:none;min-height:100%;padding:22px 18px calc(22px + env(safe-area-inset-bottom));max-width:520px;margin:0 auto}
+.screen.on{display:block}
+h1{font-size:22px;margin:6px 0 12px}h2{font-size:18px;margin:4px 0 10px}
+p{margin:8px 0}.mut{color:var(--mut);font-size:14px}
+input,select,textarea{width:100%;font:inherit;background:#0d1022;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:10px}
+textarea{min-height:70px}
+label{display:block;margin:14px 0 6px;font-weight:600}
+.btn{display:block;width:100%;margin-top:18px;padding:14px;border:0;border-radius:12px;background:var(--acc);color:#0b0d18;font:700 17px system-ui;cursor:pointer}
+.btn.sec{background:#2a3058;color:var(--tx)}.btn:disabled{opacity:.4}
+.scale{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.scale button{padding:12px 0;border-radius:10px;border:1px solid var(--line);background:#0d1022;color:var(--tx);font:700 16px system-ui}
+.scale button.on{background:var(--acc);color:#000;border-color:var(--acc)}
+.ends{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);margin-top:3px}
+#play{position:fixed;inset:0;background:#000;display:none}
+#play.on{display:block}
+#play iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#finish{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(8px + env(safe-area-inset-bottom));z-index:2;padding:7px 14px;border-radius:99px;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.45);color:#fff;font:600 13px system-ui}
+#timeup{position:absolute;inset:0;z-index:3;display:none;align-items:center;justify-content:center;background:rgba(10,12,25,.82)}
+#timeup .box{background:var(--card);border-radius:16px;padding:20px;width:min(86%,360px);text-align:center}
+.step{display:inline-block;font:600 12px system-ui;color:var(--mut);letter-spacing:.05em;text-transform:uppercase}
+.done{color:var(--ok)}
+</style></head><body>
+
+<!-- 1. Intro (read by tester) -->
+<section class="screen on" id="s-intro">
+  <span class="step">Плейтест · ~20 минут</span>
+  <h1>Спасибо, что помогаете!</h1>
+  <p>Вы попробуете три ранних прототипа мобильных игр. Проверяем <b>игры, а не вас</b>: правильных и неправильных действий нет.</p>
+  <ul class="mut">
+    <li>Играйте так, как играли бы дома. Можно бросить игру, если скучно.</li>
+    <li>Пожалуйста, <b>думайте вслух</b>: что видите, что пытаетесь сделать, что удивляет.</li>
+    <li>Наблюдатель не будет подсказывать, это часть теста.</li>
+    <li>Записываются только действия в играх (касания, уровни, время) и ваши ответы. Имя, контакты, видео и звук не сохраняются. Данные остаются на этом устройстве, пока вы сами не отправите их организатору кнопкой в конце.</li>
+    <li>Вы можете остановиться в любой момент.</li>
+  </ul>
+  <label>Код участника (выдаёт организатор)</label>
+  <input id="code" placeholder="например, T01" autocomplete="off" autocapitalize="characters">
+  <label>Как часто вы играете в мобильные игры?</label>
+  <select id="freq"><option value="">—</option><option>Каждый день</option><option>Несколько раз в неделю</option><option>Редко</option><option>Почти никогда</option></select>
+  <label>Устройство</label>
+  <select id="device"><option value="">—</option><option>Свой телефон</option><option>Телефон организатора</option><option>Планшет</option><option>Компьютер</option></select>
+  <label><input type="checkbox" id="agree" style="width:auto;margin-right:8px">Я согласен(на) участвовать на этих условиях</label>
+  <button class="btn" id="startBtn" disabled>Начать</button>
+  <p class="mut" style="margin-top:16px">Для организатора: <a href="#" id="adminLink" style="color:var(--acc)">выгрузка и сброс</a></p>
+</section>
+
+<!-- 2. Before each game -->
+<section class="screen" id="s-pre">
+  <span class="step" id="preStep"></span>
+  <h1 id="preTitle">Игра</h1>
+  <p>Описания не будет: попробуйте разобраться сами. Играйте сколько хочется, максимум около 5 минут.</p>
+  <p class="mut">Когда захотите закончить, нажмите «Закончить» внизу экрана.</p>
+  <button class="btn" id="goBtn">Играть</button>
+</section>
+
+<!-- 3. Questionnaire after each game -->
+<section class="screen" id="s-post">
+  <span class="step" id="postStep"></span>
+  <h2 id="postTitle">Пара вопросов</h2>
+  <label>Своими словами: что нужно было делать в этой игре?</label>
+  <textarea id="q_explain" placeholder="Например: «нужно было...»"></textarea>
+  <div id="scales"></div>
+  <label>Что понравилось или раздражало больше всего?</label>
+  <textarea id="q_comment"></textarea>
+  <button class="btn" id="nextBtn" disabled>Дальше</button>
+</section>
+
+<!-- 4. Final -->
+<section class="screen" id="s-final">
+  <span class="step">Последний вопрос</span>
+  <h2>Какую из трёх игр вы бы скачали?</h2>
+  <div id="pick"></div>
+  <label>Почему?</label>
+  <textarea id="q_why"></textarea>
+  <button class="btn" id="finishAll">Готово</button>
+</section>
+
+<section class="screen" id="s-thanks">
+  <h1 class="done">Спасибо!</h1>
+  <p>Последний шаг: отправьте результаты организатору (тому, кто дал ссылку) в мессенджер или на почту.</p>
+  <button class="btn" id="shareBtn">Отправить результаты</button>
+  <p class="mut" id="shareNote"></p>
+  <button class="btn sec" id="dlBtn">Скачать файл результатов (JSON)</button>
+  <button class="btn sec" id="againBtn">Следующий участник</button>
+</section>
+
+<!-- Organizer panel -->
+<section class="screen" id="s-admin">
+  <h1>Панель организатора</h1>
+  <div id="adminList" class="mut"></div>
+  <button class="btn" id="dlAll">Скачать все результаты плейтеста (JSON)</button>
+  <button class="btn sec" id="backIntro">Назад</button>
+  <button class="btn sec" id="wipe">Удалить все данные плейтеста с устройства</button>
+</section>
+
+<div id="play"><iframe id="frame" allow="autoplay" title="game"></iframe><button id="finish">Закончить</button>
+  <div id="timeup"><div class="box"><h2>Прошло 5 минут</h2><p class="mut">Можно продолжить, если интересно.</p>
+  <button class="btn" id="moreBtn">Ещё поиграю</button><button class="btn sec" id="stopBtn">Закончить</button></div></div></div>
+
+<script src="shared/analytics.js"></script>
+<script>
+const GAMES={'spin-sort':'Spin Sort','sand-channel':'Sand Channel','knot-out':'Knot Out'};
+const ORDERS=[['spin-sort','sand-channel','knot-out'],['sand-channel','knot-out','spin-sort'],['knot-out','spin-sort','sand-channel'],
+              ['spin-sort','knot-out','sand-channel'],['sand-channel','spin-sort','knot-out'],['knot-out','sand-channel','spin-sort']];
+// Neutral working labels so the game name does not prime the tester.
+const LABEL=['Игра А','Игра Б','Игра В'];
+const Q=[['clarity','Было понятно, что делать','совсем нет','полностью'],['fun','Было интересно','скучно','очень'],
+         ['feel','Приятно управлять, отклик','неприятно','очень приятно'],['continue','Хочу играть дальше','нет','очень'],
+         ['visual','Нравится, как выглядит','нет','очень']];
+const PKEY='studio_playtest_v1';
+const PROGRESS_KEYS=k=>/spin_sort|sand-channel|knotout/i.test(k);
+const $=id=>document.getElementById(id);
+let P=null, gi=0, tStart=0, timer=null, ans={};
+
+function show(id){document.querySelectorAll('.screen').forEach(s=>s.classList.remove('on'));$('play').classList.remove('on');if(id)$(id).classList.add('on');scrollTo(0,0);}
+function loadAll(){try{return JSON.parse(localStorage.getItem(PKEY)||'[]')}catch(e){return[]}}
+function saveP(){const a=loadAll().filter(x=>x.tester!==P.tester);a.push(P);localStorage.setItem(PKEY,JSON.stringify(a));}
+function orderFor(code){const n=parseInt(code.replace(/\D/g,''),10);return ORDERS[(isNaN(n)?Math.floor(Math.random()*6):(n-1))%6];}
+
+const validate=()=>$('startBtn').disabled=!($('code').value.trim()&&$('agree').checked);
+{const c=new URLSearchParams(location.search).get('code');if(c)$('code').value=c.replace(/[^A-Za-z0-9_-]/g,'').slice(0,12);}
+['code','agree'].forEach(i=>$(i).addEventListener('input',validate));$('agree').addEventListener('change',validate);
+
+$('startBtn').onclick=()=>{
+  const code=$('code').value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g,'').slice(0,12);
+  if(loadAll().some(x=>x.tester===code)&&!confirm('Код '+code+' уже использован на этом устройстве. Перезаписать?'))return;
+  // Fresh start for each tester: wipe saved game progress (not analytics).
+  Object.keys(localStorage).filter(PROGRESS_KEYS).forEach(k=>localStorage.removeItem(k));
+  P={tester:code,started:new Date().toISOString(),freq:$('freq').value,device:$('device').value,
+     ua:navigator.userAgent,screen:[screen.width,screen.height,devicePixelRatio],order:orderFor(code),games:{}};
+  saveP();gi=0;pre();
+};
+function pre(){const id=P.order[gi];$('preStep').textContent=`Игра ${gi+1} из 3`;$('preTitle').textContent=LABEL[gi];show('s-pre');}
+$('goBtn').onclick=()=>{
+  const id=P.order[gi];show(null);$('play').classList.add('on');$('timeup').style.display='none';
+  $('frame').src=`${id}/index.html?src=player&tester=${encodeURIComponent(P.tester)}`;
+  tStart=Date.now();clearTimeout(timer);timer=setTimeout(()=>$('timeup').style.display='flex',5*60*1000);
+  try{document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}
+};
+$('moreBtn').onclick=()=>{$('timeup').style.display='none';clearTimeout(timer);timer=setTimeout(()=>$('timeup').style.display='flex',3*60*1000);};
+function endGame(){
+  clearTimeout(timer);const id=P.order[gi];
+  P.games[id]={label:LABEL[gi],position:gi+1,playMs:Date.now()-tStart};saveP();
+  $('frame').src='about:blank';try{document.fullscreenElement&&document.exitFullscreen()}catch(e){}
+  post();
+}
+$('finish').onclick=endGame;$('stopBtn').onclick=endGame;
+
+function post(){
+  ans={};$('q_explain').value='';$('q_comment').value='';
+  $('postStep').textContent=`${LABEL[gi]} · вопросы`;
+  $('scales').innerHTML=Q.map(([k,l,a,b])=>`<label>${l}</label><div class="scale" data-k="${k}">${[1,2,3,4,5].map(n=>`<button type="button" data-v="${n}">${n}</button>`).join('')}</div><div class="ends"><span>${a}</span><span>${b}</span></div>`).join('');
+  $('scales').querySelectorAll('.scale').forEach(s=>s.onclick=e=>{const b=e.target.closest('button');if(!b)return;
+    s.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));ans[s.dataset.k]=+b.dataset.v;
+    $('nextBtn').disabled=Object.keys(ans).length<Q.length;});
+  $('nextBtn').disabled=true;show('s-post');
+}
+$('nextBtn').onclick=()=>{
+  const id=P.order[gi];Object.assign(P.games[id],{ratings:ans,explain:$('q_explain').value.trim(),comment:$('q_comment').value.trim()});saveP();
+  gi++; if(gi<3)pre(); else final();
+};
+function final(){
+  $('pick').innerHTML=P.order.map((id,i)=>`<button type="button" class="btn sec" data-id="${id}">${LABEL[i]}</button>`).join('')+'<button type="button" class="btn sec" data-id="none">Ни одну</button>';
+  $('pick').onclick=e=>{const b=e.target.closest('button');if(!b)return;$('pick').querySelectorAll('button').forEach(x=>x.style.outline=x===b?'3px solid var(--acc)':'');P.pick=b.dataset.id;};
+  show('s-final');
+}
+$('finishAll').onclick=()=>{P.why=$('q_why').value.trim();P.finished=new Date().toISOString();saveP();show('s-thanks');};
+
+function bundle(testers){
+  const codes=new Set(testers.map(t=>t.tester));
+  return {exported:new Date().toISOString(),kind:'studio_playtest',version:1,testers,
+          events:StudioAnalytics.all().filter(e=>e.source==='player'&&codes.has(e.tester))};
+}
+function dl(name,obj){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(obj,null,1)],{type:'application/json'}));a.download=name;a.click();}
+$('dlBtn').onclick=()=>dl(`playtest_${P.tester}.json`,bundle([P]));
+$('shareBtn').onclick=async()=>{
+  const name=`playtest_${P.tester}.json`,txt=JSON.stringify(bundle([P]));
+  const file=new File([txt],name,{type:'application/json'});
+  try{
+    if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'Результаты плейтеста '+P.tester});$('shareNote').textContent='Готово, спасибо!';return;}
+  }catch(e){if(e.name==='AbortError')return;}
+  try{await navigator.clipboard.writeText(txt);$('shareNote').textContent='Результаты скопированы. Вставьте их в сообщение организатору.';}
+  catch(e){dl(name,bundle([P]));$('shareNote').textContent='Файл скачан. Отправьте его организатору.';}
+};
+$('againBtn').onclick=()=>{$('code').value='';$('agree').checked=false;$('freq').value='';$('device').value='';validate();show('s-intro');};
+$('adminLink').onclick=e=>{e.preventDefault();const a=loadAll();
+  $('adminList').innerHTML=a.length?a.map(t=>`${t.tester}: ${Object.keys(t.games).length}/3 игр${t.finished?' ✓':''}`).join('<br>'):'Данных пока нет.';show('s-admin');};
+$('backIntro').onclick=()=>show('s-intro');
+$('dlAll').onclick=()=>dl(`playtest_all_${new Date().toISOString().slice(0,10)}.json`,bundle(loadAll()));
+$('wipe').onclick=()=>{if(!confirm('Удалить все ответы и события плейтеста с этого устройства? Отменить нельзя. Сначала скачайте результаты.'))return;
+  localStorage.removeItem(PKEY);const keep=StudioAnalytics.all().filter(e=>e.source!=='player');localStorage.setItem('studio_analytics_v1',JSON.stringify(keep));$('adminLink').click();};
+</script></body></html>

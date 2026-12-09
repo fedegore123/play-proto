@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Knot Out - prototype</title>
+<style>
+  html,body{margin:0;height:100%;background:#07060f;overflow:hidden;touch-action:none;overscroll-behavior:none;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  canvas{display:block;position:absolute;touch-action:none;outline:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="../shared/analytics.js"></script>
+<script>
+'use strict';
+(function () {
+// ---------------------------------------------------------------- constants
+const W = 450, H = 800;                 // logical 9:16 canvas
+const STEP = 36, OX = 27, OY = 95;      // 12x18 grid -> pixels
+const TH = 14;                          // rope thickness
+const CORNER_R = 13;
+const TEN = 20;                         // max tension stretch (px)
+const PALETTE = ['#ff5d73', '#ffb938', '#46d9a0', '#4db8ff', '#b78cff', '#ff8ad8', '#9be22f', '#ff7a3d', '#35d6d6'];
+
+// Levels: pts in grid coords [x(0..11), y(0..17)], last point = handle. r = stacking rank (higher = on top).
+const LEVELS = [
+  { title: 'First pull', hearts: false, hint: 'Drag the knob to pull the cord out',
+    cords: [{ pts: [[2, 9], [9, 9]], r: 0 }] },
+  { title: 'Over and under', hearts: false, hint: 'The cord lying on top goes first',
+    cords: [{ pts: [[6, 13], [6, 4]], r: 0 }, { pts: [[2, 9], [9, 9]], r: 1 }] },
+  { title: 'Clear the way', hearts: false, hint: 'Nothing may cross the exit line', dy: 2,
+    cords: [{ pts: [[2, 12], [2, 5], [7, 5]], r: 1 }, { pts: [[10, 2], [10, 9]], r: 0 }] },
+  { title: 'The chain', hearts: true, hint: 'Free exit is not enough - check what lies on top', dy: 3,
+    cords: [
+      { pts: [[1, 4], [10, 4]], r: 1 },                 // A
+      { pts: [[3, 1], [3, 8]], r: 2 },                  // B
+      { pts: [[1, 6], [7, 6], [7, 2]], r: 3 },          // C
+      { pts: [[9, 2], [9, 12]], r: 4 },                 // D
+      { pts: [[11, 10], [2, 10]], r: 5 } ] },           // E
+  { title: 'The knot', hearts: true, hint: 'Two loose branches and one tight knot',
+    cords: [
+      { pts: [[1, 3], [8, 3]], r: 5 },                  // P
+      { pts: [[4, 5], [4, 1]], r: 6 },                  // Q over P
+      { pts: [[5, 12], [5, 7], [11, 7]], r: 8 },        // X
+      { pts: [[2, 9], [8, 9]], r: 7 },                  // Y (under X, exit blocked by Z)
+      { pts: [[10, 5], [10, 14]], r: 9 },               // Z
+      { pts: [[2, 15], [9, 15]], r: 3 },                // R
+      { pts: [[6, 12], [6, 17]], r: 4 },                // S over R
+      { pts: [[1, 6], [1, 13]], r: 1 },                 // T
+      { pts: [[4, 11], [0, 11]], r: 2 } ] },            // U over T
+  { title: 'Twin knot', hearts: true, hint: 'Golden ring: both cords come out together',
+    cords: [
+      { pts: [[1, 6], [10, 6]], r: 1, pair: 1 },        // P (pair)
+      { pts: [[1, 12], [10, 12]], r: 2, pair: 0 },      // Q (pair)
+      { pts: [[4, 2], [4, 15]], r: 3 },                 // M over both
+      { pts: [[8, 17], [8, 1]], r: 0 },                 // N under both
+      { pts: [[6, 9], [11, 9]], r: 0.5 } ] }            // O over N
+];
+const N = LEVELS.length;
+
+// ---------------------------------------------------------------- helpers
+const A = (n, d) => { try { window.StudioAnalytics && StudioAnalytics.track(n, d); } catch (e) {} };
+try { window.StudioAnalytics && StudioAnalytics.init('knot-out'); } catch (e) {}
+const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch (e) { return d; } },
+             set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const rnd = (a, b) => a + Math.random() * (b - a);
+function hexRGB(c) { return [1, 3, 5].map(i => parseInt(c.substr(i, 2), 16)); }
+function shade(c, a) { const f = a < 0 ? 0 : 255, t = Math.abs(a); return 'rgb(' + hexRGB(c).map(v => Math.round(v + (f - v) * t)).join(',') + ')'; }
+function mix(c, rgb, t) { return 'rgb(' + hexRGB(c).map((v, i) => Math.round(lerp(v, rgb[i], t))).join(',') + ')'; }
+
+// axis-aligned segment intersection (closed). seg = [x1,y1,x2,y2]
+const EPS = 0.01;
+function segInt(a, b) {
+  const ah = Math.abs(a[1] - a[3]) < EPS, bh = Math.abs(b[1] - b[3]) < EPS;
+  if (ah === bh) {
+    if (ah) {
+      if (Math.abs(a[1] - b[1]) > EPS) return null;
+      const lo = Math.max(Math.min(a[0], a[2]), Math.min(b[0], b[2])), hi = Math.min(Math.max(a[0], a[2]), Math.max(b[0], b[2]));
+      return lo <= hi + EPS ? [lo, a[1]] : null;
+    }
+    if (Math.abs(a[0] - b[0]) > EPS) return null;
+    const lo = Math.max(Math.min(a[1], a[3]), Math.min(b[1], b[3])), hi = Math.min(Math.max(a[1], a[3]), Math.max(b[1], b[3]));
+    return lo <= hi + EPS ? [a[0], lo] : null;
+  }
+  const h = ah ? a : b, v = ah ? b : a, x = v[0], y = h[1];
+  if (x >= Math.min(h[0], h[2]) - EPS && x <= Math.max(h[0], h[2]) + EPS &&
+      y >= Math.min(v[1], v[3]) - EPS && y <= Math.max(v[1], v[3]) + EPS) return [x, y];
+  return null;
+}
+
+// polyline with cumulative lengths
+function makePoly(pts) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  return { pts, cum, len: cum[cum.length - 1] };
+}
+function findIdx(poly, s) { // largest i with cum[i] <= s
+  let lo = 0, hi = poly.cum.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (poly.cum[m] <= s) lo = m; else hi = m - 1; }
+  return lo;
+}
+function samplePoly(poly, s) {
+  s = clamp(s, 0, poly.len);
+  const i = Math.min(findIdx(poly, s), poly.pts.length - 2);
+  const seg = poly.cum[i + 1] - poly.cum[i] || 1, t = (s - poly.cum[i]) / seg;
+  const a = poly.pts[i], b = poly.pts[i + 1];
+  return [lerp(a[0], b[0], t), lerp(a[1], b[1], t)];
+}
+function subPoly(poly, s0, s1) {
+  s0 = clamp(s0, 0, poly.len); s1 = clamp(s1, 0, poly.len);
+  const out = [samplePoly(poly, s0)];
+  let i = findIdx(poly, s0) + 1;
+  while (i < poly.pts.length && poly.cum[i] < s1) { out.push(poly.pts[i]); i++; }
+  out.push(samplePoly(poly, s1));
+  return out;
+}
+function smoothPts(p, r) {
+  const out = [p[0]];
+  for (let i = 1; i < p.length - 1; i++) {
+    const a = p[i - 1], c = p[i], b = p[i + 1];
+    const l1 = Math.hypot(c[0] - a[0], c[1] - a[1]), l2 = Math.hypot(b[0] - c[0], b[1] - c[1]);
+    const rr = Math.min(r, l1 / 2, l2 / 2);
+    const i0 = [c[0] - (c[0] - a[0]) / l1 * rr, c[1] - (c[1] - a[1]) / l1 * rr];
+    const o0 = [c[0] + (b[0] - c[0]) / l2 * rr, c[1] + (b[1] - c[1]) / l2 * rr];
+    out.push(i0);
+    for (let k = 1; k < 8; k++) {
+      const t = k / 8, u = 1 - t;
+      out.push([u * u * i0[0] + 2 * u * t * c[0] + t * t * o0[0], u * u * i0[1] + 2 * u * t * c[1] + t * t * o0[1]]);
+    }
+    out.push(o0);
+  }
+  out.push(p[p.length - 1]);
+  return out;
+}
+
+// ---------------------------------------------------------------- canvas
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let scale = 1, dpr = 1;
+function resize() {
+  const vw = innerWidth, vh = innerHeight;
+  let cw = vw, ch = vw * 16 / 9;
+  if (ch > vh) { ch = vh; cw = vh * 9 / 16; }
+  canvas.style.width = cw + 'px'; canvas.style.height = ch + 'px';
+  canvas.style.left = ((vw - cw) / 2) + 'px'; canvas.style.top = ((vh - ch) / 2) + 'px';
+  dpr = Math.min(window.devicePixelRatio || 1, 3);
+  canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+  scale = canvas.width / W;
+}
+addEventListener('resize', resize); resize();
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------------------------------------------------------------- audio
+let ac = null, muted = LS.get('knotout_mute', '0') === '1';
+function audioInit() {
+  if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { ac = null; } }
+  if (ac && ac.state === 'suspended') ac.resume();
+}
+function tone(f, dur, type, vol, f2, delay) {
+  if (!ac || muted) return;
+  const t0 = ac.currentTime + (delay || 0), o = ac.createOscillator(), g = ac.createGain();
+  o.type = type || 'sine'; o.frequency.setValueAtTime(f, t0);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol || 0.2, t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(ac.destination); o.start(t0); o.stop(t0 + dur + 0.05);
+}
+function noise(dur, vol, f0, f1, q) {
+  if (!ac || muted) return;
+  const n = Math.floor(ac.sampleRate * dur), buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  const src = ac.createBufferSource(); src.buffer = buf;
+  const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = q || 1.2;
+  const t0 = ac.currentTime; bp.frequency.setValueAtTime(f0, t0); bp.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0 + dur * 0.25);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(bp); bp.connect(g); g.connect(ac.destination); src.start();
+}
+const SFX = {
+  whoosh() { noise(0.42, 0.5, 500, 3200, 0.9); tone(300, 0.25, 'sine', 0.05, 700); },
+  rustle() { noise(0.05, 0.12, 2500, 3500, 2); },
+  block() { tone(150, 0.28, 'sawtooth', 0.22, 70); noise(0.2, 0.3, 300, 120, 1); },
+  heart() { tone(90, 0.3, 'sine', 0.35, 45); },
+  win() { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.32, 'triangle', 0.2, 0, i * 0.09)); },
+  lose() { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.35, 'sawtooth', 0.14, 0, i * 0.14)); },
+  click() { tone(660, 0.07, 'square', 0.08, 880); }
+};
+const vib = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) {} };
+
+// ---------------------------------------------------------------- game state
+let LI = 0, level = null, cords = [], drawOrder = [], status = 'playing';
+let hearts = 3, actions = 0, mistakes = 0, attempt = 0, tStart = 0, tEnd = 0, lastActT = 0;
+let firstActionDone = false, overlayT = 0, reached = parseInt(LS.get('knotout_reached', '0'), 10) || 0;
+const drags = new Map(), flashes = [], particles = [];
+let shake = 0, toast = { text: '', t: 0 }, heartPop = [0, 0, 0], levelBanner = 0;
+let btns = [];
+const now = () => performance.now();
+const gp = (p, dy) => [OX + p[0] * STEP, OY + (p[1] + (dy || 0)) * STEP];
+
+function buildLevel(i) {
+  level = LEVELS[i];
+  cords = level.cords.map((d, k) => {
+    const pts = d.pts.map(p => gp(p, level.dy));
+    const segs = []; for (let j = 1; j < pts.length; j++) segs.push([pts[j - 1][0], pts[j - 1][1], pts[j][0], pts[j][1]]);
+    const h = pts[pts.length - 1], q = pts[pts.length - 2];
+    const dl = Math.hypot(h[0] - q[0], h[1] - q[1]), dir = [(h[0] - q[0]) / dl, (h[1] - q[1]) / dl];
+    const dEdge = dir[0] > 0 ? W - h[0] : dir[0] < 0 ? h[0] : dir[1] > 0 ? H - h[1] : h[1];
+    const body = makePoly(smoothPts(pts, CORNER_R)), L = body.len, extLen = dEdge + L + 100;
+    const far = [h[0] + dir[0] * extLen, h[1] + dir[1] * extLen];
+    const poly = makePoly(body.pts.concat([far]));
+    return { id: String.fromCharCode(65 + k), color: PALETTE[k % PALETTE.length], rank: d.r, pts, segs, handle: h, dir, dEdge, L, poly,
+      extSeg: [h[0], h[1], far[0], far[1]], done: L + dEdge + 26, s: 0, v: 0, mode: 'idle', alive: true, leaving: false,
+      blk: [], glow: 0, pairIdx: d.pair == null ? -1 : d.pair, partner: null };
+  });
+  cords.forEach(c => { if (c.pairIdx >= 0) c.partner = cords[c.pairIdx]; });
+  drawOrder = cords.slice().sort((a, b) => a.rank - b.rank);
+}
+function groupOf(c) { return c.partner && c.partner.alive && !c.partner.leaving ? [c, c.partner] : [c]; }
+function blockersOf(c) {
+  const res = [];
+  for (const d of cords) {
+    if (d === c || !d.alive || d.leaving || d === c.partner) continue;
+    if (d.rank > c.rank) for (const sa of c.segs) for (const sb of d.segs) { const p = segInt(sa, sb); if (p) res.push({ cord: d, x: p[0], y: p[1], ext: false }); }
+    for (const sb of d.segs) { const p = segInt(c.extSeg, sb); if (p) res.push({ cord: d, x: p[0], y: p[1], ext: true }); }
+  }
+  return res;
+}
+const groupBlockers = g => g.reduce((a, m) => a.concat(blockersOf(m)), []);
+const groupFree = c => groupBlockers(groupOf(c)).length === 0;
+
+function loadLevel(i) {
+  i = clamp(Math.floor(i), 0, N - 1);
+  LI = i; buildLevel(i);
+  status = 'playing'; hearts = 3; actions = 0; mistakes = 0; firstActionDone = false;
+  attempt = (loadLevel.att[i] = (loadLevel.att[i] || 0) + 1);
+  tStart = now(); tEnd = 0; lastActT = tStart; overlayT = 0; levelBanner = 2.2;
+  drags.clear(); flashes.length = 0; particles.length = 0; toast.t = 0; shake = 0; heartPop = [0, 0, 0];
+  if (i === 0 && LS.get('knotout_tut', '0') !== '1' && !loadLevel.tutSent) { loadLevel.tutSent = true; A('tutorial_start'); }
+  A('level_start', { level: i + 1 });
+}
+loadLevel.att = {};
+
+// ---------------------------------------------------------------- effects
+function sparks(x, y, color, n, spd) {
+  for (let i = 0; i < n; i++) {
+    const a = rnd(0, 6.283), v = rnd(0.3, 1) * spd;
+    particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rnd(0.35, 0.8), max: 0.8, size: rnd(2, 4.5), color, kind: 's', rot: 0, vr: 0 });
+  }
+}
+function confetti() {
+  for (let i = 0; i < 150; i++)
+    particles.push({ x: rnd(0, W), y: rnd(-120, 40), vx: rnd(-60, 60), vy: rnd(120, 360), life: rnd(2.2, 3.6), max: 3.6, size: rnd(5, 10),
+      color: PALETTE[(Math.random() * PALETTE.length) | 0], kind: 'c', rot: rnd(0, 6.28), vr: rnd(-8, 8) });
+}
+function say(t) { toast.text = t; toast.t = 1.6; }
+
+// ---------------------------------------------------------------- actions
+function countAction() {
+  actions++; lastActT = now();
+  if (!firstActionDone) { firstActionDone = true; A('first_action', { level: LI + 1 }); }
+  A('action', { level: LI + 1 });
+}
+function mistake(group, blk) {
+  countAction(); mistakes++;
+  A('mistake', { level: LI + 1 });
+  group.forEach(m => { m.mode = 'spring'; m.v = 0; });
+  const byExt = blk.some(b => b.ext) && !blk.some(b => !b.ext);
+  blk.forEach(b => { flashes.push({ x: b.x, y: b.y, t: 0 }); b.cord.glow = 0.9; sparks(b.x, b.y, '#ff5a5a', 6, 150); });
+  shake = 1; SFX.block(); vib(60);
+  say(byExt ? 'Exit path is blocked!' : 'Another cord lies on top!');
+  if (level.hearts) {
+    hearts--; heartPop[Math.max(0, hearts)] = 0.6; SFX.heart();
+    if (hearts <= 0) lose();
+  }
+}
+function startWhoosh(group, v0, instant) {
+  countAction(); SFX.whoosh(); vib(18);
+  group.forEach(m => { m.leaving = true; m.mode = 'whoosh'; m.v = Math.max(560, v0 || 0); m.blk = []; });
+  if (instant) group.forEach(m => finishCord(m));
+}
+function finishCord(m) {
+  if (!m.alive) return;
+  m.alive = false;
+  const e = [clamp(m.handle[0] + m.dir[0] * m.dEdge, 8, W - 8), clamp(m.handle[1] + m.dir[1] * m.dEdge, 8, H - 8)];
+  sparks(e[0], e[1], m.color, 16, 260);
+  checkWin();
+}
+function attemptPull(c, instant) {
+  const g = groupOf(c), blk = groupBlockers(g);
+  if (blk.length) { mistake(g, blk); return false; }
+  startWhoosh(g, 0, instant); return true;
+}
+function checkWin() {
+  if (status !== 'playing' || cords.some(c => c.alive)) return;
+  status = 'won'; tEnd = now(); overlayT = 0;
+  reached = Math.max(reached, Math.min(LI + 1, N - 1)); LS.set('knotout_reached', String(reached));
+  if (LI === 0 && LS.get('knotout_tut', '0') !== '1') { LS.set('knotout_tut', '1'); A('tutorial_complete'); }
+  A('level_complete', { level: LI + 1, timeMs: Math.round(tEnd - tStart), actions, attempt });
+  confetti(); SFX.win(); vib([30, 40, 60]);
+}
+function lose() {
+  if (status !== 'playing') return;
+  status = 'lost'; tEnd = now(); overlayT = 0; hearts = 0;
+  A('level_fail', { level: LI + 1, timeMs: Math.round(tEnd - tStart), actions });
+  setTimeout(SFX.lose, 250);
+}
+function restart() { A('restart', { level: LI + 1 }); loadLevel(LI); }
+function nextLevel() {
+  if (LI < N - 1) { A('next_level_start', { level: LI + 2 }); loadLevel(LI + 1); }
+  else { A('next_level_start', { level: 1 }); loadLevel(0); }
+}
+
+// ---------------------------------------------------------------- input
+function toLogical(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+function headPos(c) { return samplePoly(c.poly, c.s + c.L); }
+function pickHandle(p) {
+  let best = null, bd = 36;
+  for (const c of cords) {
+    if (!c.alive || c.leaving || c.mode === 'drag' || c.mode === 'whoosh' || c.s > 6) continue;
+    const h = headPos(c), d = Math.hypot(h[0] - p.x, h[1] - p.y);
+    if (d < bd) { bd = d; best = c; }
+  }
+  return best;
+}
+const hit = (b, p) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+function setGroupS(g, s) { g.forEach(m => { m.s = s; }); }
+function groupSd(g) { let m = 0; drags.forEach(d => { if (g.includes(d.cord)) m = Math.max(m, d.sd); }); return m; }
+
+canvas.addEventListener('pointerdown', e => {
+  e.preventDefault(); audioInit();
+  try { canvas.setPointerCapture(e.pointerId); } catch (x) {}
+  const p = toLogical(e);
+  for (const b of btns) if (hit(b, p) && (!b.delay || overlayT > b.delay)) { SFX.click(); b.act(); return; }
+  if (status !== 'playing') return;
+  const c = pickHandle(p); if (!c) return;
+  const g = groupOf(c), blk = groupBlockers(g);
+  g.forEach(m => { m.mode = 'drag'; m.blk = blk; m.v = 0; });
+  drags.set(e.pointerId, { id: e.pointerId, cord: c, gx: p.x, gy: p.y, sd: 0, t0: now(), moved: 0, locked: false, samples: [{ t: now(), sd: 0 }], rus: 0 });
+});
+canvas.addEventListener('pointermove', e => {
+  const d = drags.get(e.pointerId); if (!d) return;
+  e.preventDefault();
+  const p = toLogical(e), c = d.cord, g = groupOf(c);
+  d.sd = Math.max(0, (p.x - d.gx) * c.dir[0] + (p.y - d.gy) * c.dir[1]);
+  d.moved = Math.max(d.moved, Math.hypot(p.x - d.gx, p.y - d.gy));
+  d.samples.push({ t: now(), sd: d.sd }); if (d.samples.length > 6) d.samples.shift();
+  if (d.locked) return;
+  const sd = groupSd(g);
+  if (c.blk.length) {
+    if (sd >= 9) { drags.forEach(x => { if (g.includes(x.cord)) x.locked = true; }); mistake(g, c.blk); return; }
+    setGroupS(g, TEN * (1 - Math.exp(-sd / TEN)));
+  } else {
+    setGroupS(g, sd);
+    if (sd - d.rus > 30) { d.rus = sd; SFX.rustle(); }
+  }
+});
+function endDrag(e) {
+  const d = drags.get(e.pointerId); if (!d) return;
+  drags.delete(e.pointerId);
+  const c = d.cord, g = groupOf(c);
+  if (d.locked || status !== 'playing') return;
+  let still = false; drags.forEach(x => { if (g.includes(x.cord)) still = true; });
+  if (still) return;
+  const t = now(), tap = d.moved < 10 && t - d.t0 < 450;
+  const old = d.samples.find(s => t - s.t < 130) || d.samples[0];
+  const vel = Math.max(0, (d.sd - old.sd) / Math.max(0.03, (t - old.t) / 1000));
+  if (c.blk.length) {
+    if (tap) mistake(g, c.blk); else g.forEach(m => { m.mode = 'spring'; m.v = 0; });
+  } else if (tap || d.sd >= 36 || (vel > 420 && d.sd > 10)) {
+    startWhoosh(g, vel, false);
+  } else g.forEach(m => { m.mode = 'spring'; m.v = 0; });
+}
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+
+// ---------------------------------------------------------------- update
+function update(dt) {
+  levelBanner = Math.max(0, levelBanner - dt);
+  if (status !== 'playing') overlayT += dt;
+  shake = Math.max(0, shake - dt * 3.2);
+  toast.t = Math.max(0, toast.t - dt);
+  heartPop = heartPop.map(v => Math.max(0, v - dt));
+  for (const c of cords) {
+    if (!c.alive) continue;
+    c.glow = Math.max(0, c.glow - dt);
+    if (c.mode === 'spring') {
+      c.v += (-950 * c.s - 30 * c.v) * dt; c.s += c.v * dt;
+      if (c.s < 0) { c.s = 0; c.v = -c.v * 0.35; }
+      if (c.s < 0.3 && Math.abs(c.v) < 10) { c.s = 0; c.v = 0; c.mode = 'idle'; c.blk = []; }
+    } else if (c.mode === 'whoosh') {
+      c.v = Math.min(1500, c.v + 4200 * dt); c.s += c.v * dt;
+      const h = headPos(c);
+      if (h[0] > 0 && h[0] < W && h[1] > 0 && h[1] < H) sparks(h[0], h[1], c.color, 2, 90);
+      if (c.s >= c.done) finishCord(c);
+    }
+  }
+  for (let i = flashes.length - 1; i >= 0; i--) { flashes[i].t += dt; if (flashes[i].t > 0.8) flashes.splice(i, 1); }
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i]; p.life -= dt;
+    if (p.life <= 0 || p.y > H + 30) { particles.splice(i, 1); continue; }
+    p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+    if (p.kind === 's') { p.vx *= 0.96; p.vy = p.vy * 0.96 + 260 * dt; } else { p.vx *= 0.99; p.vy = Math.min(p.vy + 90 * dt, 300); }
+  }
+}
+
+// ---------------------------------------------------------------- drawing
+function pathOf(pts) { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); }
+function strokeP(pts, w, style, ox, oy) {
+  ctx.save(); if (ox) ctx.translate(ox, oy);
+  pathOf(pts); ctx.lineWidth = w; ctx.strokeStyle = style; ctx.stroke(); ctx.restore();
+}
+function drawCord(c) {
+  const pts = subPoly(c.poly, c.s, c.s + c.L);
+  const tense = c.blk.length && (c.mode === 'drag' || c.mode === 'spring') ? Math.min(1, c.s / 16) : 0;
+  const base = tense > 0 ? mix(c.color, [255, 70, 70], tense * 0.55) : c.color;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (c.glow > 0) strokeP(pts, TH + 12, 'rgba(255,90,90,' + (c.glow * 0.7 * (0.5 + 0.5 * Math.sin(c.glow * 30))).toFixed(2) + ')');
+  strokeP(pts, TH + 5, 'rgba(0,0,0,0.38)', 3, 4);                 // cast shadow
+  strokeP(pts, TH + 4, shade(c.color, -0.62));                       // dark outline
+  strokeP(pts, TH, base);                                            // body
+  strokeP(pts, TH * 0.5, shade(c.color, -0.18));                     // inner depth
+  ctx.save(); ctx.setLineDash([3, 6]); strokeP(pts, TH - 3, 'rgba(0,0,0,0.16)'); ctx.restore(); // twist
+  strokeP(pts, 3.2, 'rgba(255,255,255,0.42)', -2, -2);               // highlight
+  // tail cap
+  const t = pts[0]; ctx.beginPath(); ctx.arc(t[0], t[1], 4, 0, 6.283); ctx.fillStyle = shade(c.color, -0.5); ctx.fill();
+  // knob
+  const h = pts[pts.length - 1], g = ctx.createRadialGradient(h[0] - 4, h[1] - 4, 1, h[0], h[1], 14);
+  g.addColorStop(0, '#ffffff'); g.addColorStop(0.35, shade(base.startsWith('#') ? base : c.color, 0.35)); g.addColorStop(1, shade(c.color, -0.35));
+  ctx.beginPath(); ctx.arc(h[0] + 1.5, h[1] + 2.5, 13, 0, 6.283); ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fill();
+  ctx.beginPath(); ctx.arc(h[0], h[1], 13, 0, 6.283); ctx.fillStyle = shade(c.color, -0.6); ctx.fill();
+  ctx.beginPath(); ctx.arc(h[0], h[1], 11, 0, 6.283); ctx.fillStyle = g; ctx.fill();
+  if (c.partner && c.alive) { // golden ring
+    ctx.beginPath(); ctx.arc(h[0], h[1], 17, 0, 6.283); ctx.lineWidth = 4; ctx.strokeStyle = '#ffd24a'; ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff2b0'; ctx.stroke();
+  }
+}
+function heartShape(x, y, s) {
+  ctx.beginPath(); ctx.moveTo(x, y + s * 0.8);
+  ctx.bezierCurveTo(x - s * 1.1, y + s * 0.1, x - s * 0.7, y - s * 0.8, x, y - s * 0.3);
+  ctx.bezierCurveTo(x + s * 0.7, y - s * 0.8, x + s * 1.1, y + s * 0.1, x, y + s * 0.8); ctx.closePath();
+}
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function drawHand(x, y, press) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(1 - press * 0.08, 1 - press * 0.08);
+  ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#3a3050'; ctx.lineWidth = 2;
+  roundRect(-6, -2, 12, 34, 6); ctx.fill(); ctx.stroke();
+  roundRect(-15, 22, 30, 32, 11); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(-16, 34, 6, 11, -0.5, 0, 6.283); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+function hintTargets() {
+  const out = [];
+  for (const c of cords) if (c.alive && !c.leaving && c.mode === 'idle' && groupFree(c)) out.push(c);
+  return out;
+}
+
+function draw() {
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  // background
+  const bg = ctx.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#231a45'); bg.addColorStop(1, '#0e0b22');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  if (shake > 0) ctx.translate(rnd(-1, 1) * shake * 7, rnd(-1, 1) * shake * 7);
+  // fabric panel
+  roundRect(10, OY - 24, W - 20, 17 * STEP + 48, 22); ctx.fillStyle = 'rgba(255,255,255,0.045)'; ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.1)'; ctx.lineWidth = 1;
+  for (let gx = 0; gx < 12; gx++) for (let gy = 0; gy < 18; gy++) {
+    const x = OX + gx * STEP, y = OY + gy * STEP; ctx.beginPath(); ctx.moveTo(x - 2.5, y - 2.5); ctx.lineTo(x + 2.5, y + 2.5); ctx.moveTo(x + 2.5, y - 2.5); ctx.lineTo(x - 2.5, y + 2.5); ctx.stroke();
+  }
+  const t = now() / 1000;
+  const guide = LI <= 2 && status === 'playing';
+  // exit line previews
+  for (const c of cords) {
+    if (!c.alive || c.leaving) continue;
+    const dragging = c.mode === 'drag', show = dragging || (LI === 2 && c.rank === 0 && c.s === 0);
+    if (!show) continue;
+    const h = headPos(c); ctx.save(); ctx.setLineDash([6, 8]); ctx.lineDashOffset = -t * 20; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(h[0] + c.dir[0] * 16, h[1] + c.dir[1] * 16); ctx.lineTo(h[0] + c.dir[0] * (c.dEdge + 40), h[1] + c.dir[1] * (c.dEdge + 40));
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
+  }
+  // pair link
+  for (const c of cords) if (c.partner && c.pairIdx > cords.indexOf(c) && c.alive && c.partner.alive) {
+    const a = headPos(c), b = headPos(c.partner); ctx.save(); ctx.setLineDash([4, 6]); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+    ctx.strokeStyle = 'rgba(255,210,74,0.45)'; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
+  }
+  for (const c of drawOrder) if (c.alive) drawCord(c);
+  // flashes
+  for (const f of flashes) {
+    const k = f.t / 0.8, a = 1 - k;
+    ctx.beginPath(); ctx.arc(f.x, f.y, 8 + k * 26, 0, 6.283); ctx.lineWidth = 4 * a + 1; ctx.strokeStyle = 'rgba(255,70,70,' + a.toFixed(2) + ')'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(f.x, f.y, 9, 0, 6.283); ctx.fillStyle = 'rgba(255,60,60,' + (a * 0.75).toFixed(2) + ')'; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,' + a.toFixed(2) + ')'; ctx.lineWidth = 3; ctx.beginPath();
+    ctx.moveTo(f.x - 5, f.y - 5); ctx.lineTo(f.x + 5, f.y + 5); ctx.moveTo(f.x + 5, f.y - 5); ctx.lineTo(f.x - 5, f.y + 5); ctx.stroke();
+  }
+  // hint rings / hand
+  if (status === 'playing') {
+    const idle = now() - lastActT > 10000, targets = (guide || idle) ? hintTargets() : [];
+    const tg = targets[0];
+    if (tg && drags.size === 0) {
+      const h = headPos(tg), pulse = (t * 1.4) % 1;
+      ctx.beginPath(); ctx.arc(h[0], h[1], 16 + pulse * 16, 0, 6.283); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,' + (0.7 * (1 - pulse)).toFixed(2) + ')'; ctx.stroke();
+      if (guide && actions === 0) {
+        const ph = (t % 2) / 2, mv = clamp((ph - 0.2) / 0.55, 0, 1), e = mv * mv * (3 - 2 * mv);
+        const hx = h[0] + tg.dir[0] * e * 110, hy = h[1] + tg.dir[1] * e * 110, al = ph > 0.88 ? (1 - ph) / 0.12 : Math.min(1, ph / 0.1);
+        ctx.globalAlpha = clamp(al, 0, 1); drawHand(hx + 4, hy + 2, ph < 0.2 ? ph / 0.2 : 1); ctx.globalAlpha = 1;
+      }
+    }
+  }
+  // particles
+  for (const p of particles) {
+    const a = clamp(p.life / (p.kind === 'c' ? 0.6 : p.max), 0, 1);
+    ctx.globalAlpha = a; ctx.fillStyle = p.color;
+    if (p.kind === 's') { ctx.beginPath(); ctx.arc(p.x, p.y, p.size * (0.4 + a * 0.6), 0, 6.283); ctx.fill(); }
+    else { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2); ctx.restore(); }
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+  drawHUD();
+  if (status !== 'playing') drawOverlay(); else btns = hudBtns();
+}
+
+function hudBtns() {
+  return [
+    { x: 8, y: 14, w: 52, h: 52, act: restart },
+    { x: W - 60, y: 14, w: 52, h: 52, act: () => { muted = !muted; LS.set('knotout_mute', muted ? '1' : '0'); audioInit(); if (!muted) SFX.click(); } }
+  ];
+}
+function drawHUD() {
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  // restart icon
+  ctx.save(); ctx.translate(34, 40); ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(0, 0, 10, -2.4, 2.9); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-12, -9); ctx.lineTo(-10, -2); ctx.lineTo(-3, -6); ctx.fillStyle = '#fff'; ctx.fill(); ctx.restore();
+  // mute icon
+  ctx.save(); ctx.translate(W - 34, 40); ctx.fillStyle = '#fff'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-10, -4); ctx.lineTo(-5, -4); ctx.lineTo(1, -10); ctx.lineTo(1, 10); ctx.lineTo(-5, 4); ctx.lineTo(-10, 4); ctx.closePath(); ctx.fill();
+  if (muted) { ctx.beginPath(); ctx.moveTo(6, -6); ctx.lineTo(14, 6); ctx.moveTo(14, -6); ctx.lineTo(6, 6); ctx.stroke(); }
+  else { ctx.beginPath(); ctx.arc(2, 0, 7, -0.9, 0.9); ctx.stroke(); ctx.beginPath(); ctx.arc(2, 0, 12, -0.9, 0.9); ctx.stroke(); }
+  ctx.restore();
+  ctx.fillStyle = '#fff'; ctx.font = '800 22px system-ui,Segoe UI,Arial,sans-serif'; ctx.fillText('Level ' + (LI + 1), W / 2, 28);
+  ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.font = '600 13px system-ui,Segoe UI,Arial,sans-serif';
+  const left = cords.filter(c => c.alive).length; ctx.fillText(level.title + '  -  ' + left + '/' + cords.length + ' cords', W / 2, 50);
+  if (level.hearts) {
+    for (let i = 0; i < 3; i++) {
+      const x = W / 2 + (i - 1) * 34, y = 72, pop = heartPop[i], s = 11 * (1 + pop * 0.9);
+      heartShape(x, y, s);
+      if (i < hearts) { ctx.fillStyle = '#ff4d6d'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke(); }
+      else { ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,' + (0.25 + pop).toFixed(2) + ')'; ctx.lineWidth = 1.5; ctx.stroke(); }
+    }
+  } else { ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.font = '600 12px system-ui,Segoe UI,Arial,sans-serif'; ctx.fillText('practice - no hearts', W / 2, 72); }
+  // bottom hint / toast
+  ctx.font = '700 15px system-ui,Segoe UI,Arial,sans-serif';
+  if (toast.t > 0) { ctx.globalAlpha = Math.min(1, toast.t * 2); ctx.fillStyle = '#ff8585'; ctx.fillText(toast.text, W / 2, 756); ctx.globalAlpha = 1; }
+  else if (status === 'playing') { ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.fillText(level.hint, W / 2, 756); }
+  if (levelBanner > 0 && status === 'playing') {
+    ctx.globalAlpha = Math.min(1, levelBanner); ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.font = '800 14px system-ui,Segoe UI,Arial,sans-serif'; ctx.fillText('attempt ' + attempt, W / 2, 780); ctx.globalAlpha = 1;
+  }
+}
+function drawOverlay() {
+  const a = clamp(overlayT / 0.5 - 0.35, 0, 1); // delay slightly so the final animation is seen
+  if (a <= 0) { btns = []; return; }
+  ctx.globalAlpha = a; ctx.fillStyle = 'rgba(8,6,20,0.72)'; ctx.fillRect(0, 0, W, H);
+  const won = status === 'won', pw = 320, ph = 310, px = (W - pw) / 2, py = 230 + (1 - a) * 30;
+  roundRect(px, py, pw, ph, 26); ctx.fillStyle = '#2a2150'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = won ? '#46d9a0' : '#ff5d73'; ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
+  const last = won && LI === N - 1;
+  ctx.font = '800 30px system-ui,Segoe UI,Arial,sans-serif'; ctx.fillText(won ? (last ? 'All cords out!' : 'Untangled!') : 'Tangled up!', W / 2, py + 44);
+  ctx.font = '600 15px system-ui,Segoe UI,Arial,sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  const sec = ((tEnd - tStart) / 1000).toFixed(1);
+  ctx.fillText(won ? 'Level ' + (LI + 1) + '  -  ' + sec + 's  -  ' + mistakes + ' mistakes' : 'Out of hearts - the knot won this time', W / 2, py + 80);
+  if (won) {
+    const st = mistakes === 0 ? 3 : mistakes <= 1 ? 2 : 1;
+    for (let i = 0; i < 3; i++) {
+      const sx = W / 2 + (i - 1) * 46, sy = py + 128, r = i === 1 ? 24 : 19; ctx.beginPath();
+      for (let k = 0; k < 10; k++) { const rr = k % 2 ? r * 0.45 : r, an = -1.5708 + k * 0.6283; ctx.lineTo(sx + Math.cos(an) * rr, sy + Math.sin(an) * rr); }
+      ctx.closePath(); ctx.fillStyle = i < st ? '#ffd24a' : 'rgba(255,255,255,0.15)'; ctx.fill();
+    }
+  }
+  btns = [];
+  const mk = (x, y, w, h, label, col, act) => {
+    roundRect(x, y, w, h, 16); ctx.fillStyle = col; ctx.fill(); ctx.fillStyle = '#fff'; ctx.font = '800 20px system-ui,Segoe UI,Arial,sans-serif'; ctx.fillText(label, x + w / 2, y + h / 2 + 1);
+    btns.push({ x, y, w, h, act, delay: 0.55 });
+  };
+  if (won) { mk(px + 30, py + 175, pw - 60, 54, last ? 'Play again' : 'Next level', '#2fbf86', nextLevel); mk(px + 30, py + 240, pw - 60, 44, 'Replay', 'rgba(255,255,255,0.16)', restart); }
+  else mk(px + 30, py + 190, pw - 60, 60, 'Retry', '#ff5d73', restart);
+  ctx.globalAlpha = 1;
+  // keep restart/mute usable only through overlay buttons
+}
+
+// ---------------------------------------------------------------- main loop
+let last = now();
+function frame() {
+  const t = now(), dt = Math.min(0.05, (t - last) / 1000); last = t;
+  update(dt); draw(); requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- debug / QA API
+function handles() {
+  const r = canvas.getBoundingClientRect();
+  return cords.filter(c => c.alive).map(c => { const h = headPos(c);
+    return { id: c.id, x: h[0], y: h[1], clientX: r.left + h[0] / W * r.width, clientY: r.top + h[1] / H * r.height, dir: c.dir, free: groupFree(c), pair: !!c.partner }; });
+}
+window.__game = {
+  levels: N,
+  loadLevel(i) { loadLevel(i); return this.state(); },
+  state() {
+    return { level: LI + 1, levelIndex: LI, status, hearts: level.hearts ? hearts : null, heartsEnabled: level.hearts, cordsLeft: cords.filter(c => c.alive).length,
+      total: cords.length, actions, mistakes, attempt, timeMs: Math.round((tEnd || now()) - tStart), reached: reached + 1 };
+  },
+  handles,
+  freeCords() { return cords.filter(c => c.alive && !c.leaving && groupFree(c)).map(c => c.id); },
+  solve() { // pull cords in a valid order via the normal game logic (instant)
+    const order = []; let g = 60;
+    while (status === 'playing' && g-- > 0) {
+      const c = cords.find(x => x.alive && !x.leaving && groupFree(x)); if (!c) break;
+      order.push(c.id); attemptPull(c, true);
+    }
+    return { order, status };
+  },
+  pull(id) { const c = cords.find(x => x.id === id && x.alive); return c ? attemptPull(c, false) : null; },
+  autoWin() { if (status !== 'playing') return status; cords.forEach(c => { c.leaving = true; finishCord(c); }); return status; },
+  autoFail() { if (status !== 'playing') return status; hearts = 0; mistakes++; lose(); return status; }
+};
+
+loadLevel(Math.min(reached, N - 1));
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

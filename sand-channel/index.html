@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Sand Channel</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% 30%,#2a1d3a 0%,#120c1c 70%);touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;touch-action:none;box-shadow:0 0 60px rgba(0,0,0,.6)}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="../shared/analytics.js"></script>
+<script>
+(function () {
+'use strict';
+var HEADLESS = !!window.__HEADLESS;
+var A = window.StudioAnalytics || { init: function () {}, track: function () {} };
+A.init('sand-channel');
+
+// ------------------------------------------------------------------ constants
+var W = 120, H = 210, CELL = 3, VW = 360, VH = 640, SIM_Y = 10, SRC_Y = 22;
+var WALL_TOP = 182, COUNT_Y = 184, SIM_HZ = 120, N = W * H;
+var EMPTY = 0, DIRT = 1, ROCK = 2, SAND = 3;
+var Y = 1, B = 2, R = 3, G = 4;
+var COLS = [null, [244, 198, 52], [64, 140, 240], [232, 70, 78], [84, 204, 98]];
+
+var t = new Uint8Array(N);      // cell type
+var a = new Uint8Array(N);      // sand aux: color | variation<<3
+var noise = new Uint8Array(N);  // static texture noise
+var zoneX = new Int8Array(W);   // jar index per column (rows >= WALL_TOP), -1 = pit
+var mixZone = new Uint8Array(W);
+(function () { var s = 2463534242; for (var i = 0; i < N; i++) { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; noise[i] = (s >>> 0) & 255; } })();
+
+// ------------------------------------------------------------------ levels
+// dirt/rocks rect: [x0,y0,x1,y1,(wave)] ; solution ops: {d:[pts]} dig, {t:i} tap valve, {w:'q'|n} wait
+var LEVELS = [
+ { // L1 vertical channel
+  dirt: [[0, 60, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 60, layers: [{ c: Y, n: 520 }] }],
+  jars: [{ x0: 45, x1: 74, acc: [Y], target: 400 }],
+  budget: 560, hint: [[60, 54], [60, 150]],
+  sol: [{ d: [[60, 56], [60, 152]] }, { t: 0 }, { w: 'q' }]
+ },
+ { // L2 slanted channel
+  dirt: [[0, 60, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 20, layers: [{ c: B, n: 520 }] }],
+  jars: [{ x0: 90, x1: 115, acc: [B], target: 400 }],
+  budget: 900, hint: [[20, 54], [20, 64], [100, 150]],
+  sol: [{ d: [[20, 56], [20, 62], [100, 152]] }, { t: 0 }, { w: 'q' }]
+ },
+ { // L3 two colors, keep apart, rock obstacles in the lanes
+  dirt: [[0, 48, 119, 150, 1]],
+  rocks: [[38, 100, 58, 112], [62, 100, 82, 112]],
+  srcs: [{ x: 52, layers: [{ c: R, n: 520 }] }, { x: 68, layers: [{ c: B, n: 520 }] }],
+  jars: [{ x0: 10, x1: 39, acc: [R], target: 400 }, { x0: 80, x1: 109, acc: [B], target: 400 }],
+  budget: 1500, hint: [[52, 44], [52, 76], [32, 96], [28, 150]],
+  sol: [{ d: [[52, 44], [52, 76], [32, 96], [28, 152]] }, { d: [[68, 44], [68, 76], [88, 96], [92, 152]] }, { t: 0 }, { t: 1 }, { w: 'q' }]
+ },
+ { // L4 layered source: switch the flow between layers
+  dirt: [[0, 45, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 60, layers: [{ c: R, n: 480 }, { c: G, n: 480 }] }],
+  jars: [{ x0: 45, x1: 74, acc: [G], target: 400 }, { x0: 84, x1: 113, acc: [R], target: 400 }],
+  budget: 1100, hint: [[60, 40], [60, 100], [100, 150]],
+  sol: [{ d: [[60, 40], [60, 100], [100, 152]] }, { t: 0 }, { w: 'q' }, { d: [[60, 98], [60, 152]] }, { t: 0 }, { w: 'q' }]
+ },
+ { // L5 three lanes, islands, tight ink
+  dirt: [[0, 50, 119, 150, 1]],
+  rocks: [[8, 78, 38, 96], [50, 92, 70, 108], [84, 104, 112, 120]],
+  srcs: [{ x: 22, layers: [{ c: R, n: 520 }] }, { x: 60, layers: [{ c: G, n: 520 }] }, { x: 98, layers: [{ c: B, n: 520 }] }],
+  jars: [{ x0: 6, x1: 35, acc: [R], target: 400 }, { x0: 45, x1: 74, acc: [G], target: 400 }, { x0: 84, x1: 113, acc: [B], target: 400 }],
+  budget: 1950, hint: [[22, 46], [22, 52], [46, 76], [46, 100], [22, 124], [20, 150]],
+  sol: [
+   { d: [[22, 46], [22, 52], [46, 76], [46, 100], [22, 124], [20, 152]] },
+   { d: [[60, 46], [60, 66], [80, 86], [80, 112], [60, 132], [60, 152]] },
+   { d: [[98, 46], [98, 88], [116, 106], [116, 124], [100, 140], [98, 152]] },
+   { t: 0 }, { t: 1 }, { t: 2 }, { w: 'q' }]
+ },
+ { // L6 bonus: mix yellow + blue into a green jar
+  dirt: [[0, 50, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 30, layers: [{ c: Y, n: 520 }] }, { x: 90, layers: [{ c: B, n: 520 }] }],
+  jars: [{ x0: 45, x1: 74, acc: [Y, B], target: 400, mix: true, needEach: 120 }],
+  budget: 1100, hint: [[30, 46], [30, 64], [58, 92], [60, 100], [60, 150]],
+  sol: [{ d: [[30, 46], [30, 64], [58, 92]] }, { d: [[90, 46], [90, 64], [62, 92]] }, { d: [[60, 88], [60, 152]] }, { t: 0 }, { t: 1 }, { w: 'q' }]
+ }
+];
+
+// ------------------------------------------------------------------ canvas
+var canvas = document.getElementById('c');
+var ctx = canvas.getContext('2d');
+var off = document.createElement('canvas'); off.width = W; off.height = H;
+var octx = off.getContext('2d');
+var img = octx.createImageData(W, H);
+var buf = new Uint32Array(img.data.buffer);
+var sc = 1, dpr = 1;
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 3);
+  var vw = window.innerWidth || 360, vh = window.innerHeight || 640;
+  sc = Math.min(vw / VW, vh / VH);
+  canvas.style.width = Math.floor(VW * sc) + 'px';
+  canvas.style.height = Math.floor(VH * sc) + 'px';
+  canvas.width = Math.round(VW * sc * dpr);
+  canvas.height = Math.round(VH * sc * dpr);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ------------------------------------------------------------------ color LUTs
+function pack(r, g, b) { r = Math.max(0, Math.min(255, r | 0)); g = Math.max(0, Math.min(255, g | 0)); b = Math.max(0, Math.min(255, b | 0)); return ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0; }
+var sandLut = new Uint32Array(5 * 16);
+for (var c = 1; c <= 4; c++) for (var v = 0; v < 16; v++) {
+  var br = 0.8 + (v & 7) * 0.055 + (v >= 8 ? 0.13 : 0);
+  sandLut[c * 16 + v] = pack(COLS[c][0] * br, COLS[c][1] * br, COLS[c][2] * br);
+}
+var dirtLut = new Uint32Array(3 * 4 * 256);
+for (var m = 0; m < 3; m++) for (var band = 0; band < 4; band++) for (var n = 0; n < 256; n++) {
+  var k = (n - 128) / 128, dr = 128 + band * 3 + k * 9, gg = 88 + band * 2 + k * 7, bb = 56 + k * 5;
+  if (n >= 250) { dr = 156; gg = 132; bb = 104; }
+  else if (n <= 5) { dr = 96; gg = 64; bb = 42; }
+  if (m === 1) { dr += 38; gg += 30; bb += 20; } else if (m === 2) { dr -= 30; gg -= 24; bb -= 18; }
+  dirtLut[((m * 4 + band) << 8) + n] = pack(dr, gg, bb);
+}
+var rockLut = new Uint32Array(2 * 256);
+for (var m2 = 0; m2 < 2; m2++) for (var n2 = 0; n2 < 256; n2++) {
+  var k2 = (n2 - 128) / 128, base = 98 + k2 * 14 + (m2 ? 30 : 0);
+  rockLut[(m2 << 8) + n2] = pack(base, base + 4, base + 16);
+}
+var bgLut = new Uint32Array(H * 4), pitLut = new Uint32Array(4);
+for (var y = 0; y < H; y++) {
+  var f = y / H;
+  for (var q = 0; q < 4; q++) bgLut[y * 4 + q] = pack(46 + f * 22 + q * 2, 34 + f * 14 + q * 2, 70 - f * 14 + q * 2);
+}
+for (var q2 = 0; q2 < 4; q2++) pitLut[q2] = pack(18 + q2, 12 + q2, 26 + q2);
+
+// ------------------------------------------------------------------ game state
+var lvIndex = 0, lv = null, srcs = [], jars = [];
+var status = 'playing', failReason = '', ovT = 0;
+var budget = 0, budgetMax = 1, dugTotal = 0, lost = 0;
+var timeMs = 0, actions = 0, firstAction = false, attempts = {};
+var frameNo = 0, simAcc = 0, quietFrames = 0, stallT = 0, movedAvg = 0, idleT = 0, lastAct = 0;
+var particles = [], solver = null, shakeT = 0, flashT = 0;
+var lastMistakeT = 0, lastMistakeWrong = 0;
+var dragging = false, px = 0, py = 0, ppx = 0, ppy = 0, hasPrev = false;
+var debug = false, perf = { fps: 60, sim: 0, rend: 0 }, frameTimes = [];
+var muted = false, tutDone = false, tutStarted = false, reached = 0, badgeTaps = [];
+try {
+  muted = localStorage.getItem('sand-channel_muted') === '1';
+  tutDone = localStorage.getItem('sand-channel_tut') === '1';
+  reached = parseInt(localStorage.getItem('sand-channel_reached') || '0', 10) || 0;
+} catch (e) {}
+
+function loadLevel(i, silent) {
+  i = Math.max(0, Math.min(LEVELS.length - 1, i | 0));
+  lvIndex = i; lv = LEVELS[i];
+  t.fill(0); a.fill(0);
+  lv.dirt.forEach(function (r) {
+    for (var x = r[0]; x <= r[2]; x++) {
+      var top = r[1] + (r[4] ? Math.floor(1.2 + 1.2 * Math.sin(x * 0.21) + 0.8 * Math.sin(x * 0.07 + 1)) : 0);
+      for (var y = top; y <= r[3]; y++) t[y * W + x] = DIRT;
+    }
+  });
+  lv.rocks.forEach(function (r) { for (var y = r[1]; y <= r[3]; y++) for (var x = r[0]; x <= r[2]; x++) t[y * W + x] = ROCK; });
+  zoneX.fill(-1); mixZone.fill(0);
+  jars = lv.jars.map(function (j, k) {
+    for (var x = j.x0; x <= j.x1; x++) { zoneX[x] = k; if (j.mix) mixZone[x] = 1; }
+    for (var y = WALL_TOP; y < H; y++) { t[y * W + j.x0 - 1] = ROCK; t[y * W + j.x1 + 1] = ROCK; }
+    return { x0: j.x0, x1: j.x1, acc: j.acc, target: j.target, mix: !!j.mix, needEach: j.needEach || 0, own: 0, wrong: 0, per: [0, 0, 0, 0, 0], disp: 0, done: false, flash: 0 };
+  });
+  srcs = lv.srcs.map(function (s) {
+    var total = 0; s.layers.forEach(function (l) { total += l.n; });
+    return { x: s.x, layers: s.layers, li: 0, layerLeft: s.layers[0].n, left: total, total: total, open: false, wheel: 0, ever: false };
+  });
+  status = 'playing'; failReason = ''; ovT = 0;
+  budgetMax = budget = lv.budget; dugTotal = 0; lost = 0;
+  timeMs = 0; actions = 0; firstAction = false; simAcc = 0; quietFrames = 0; stallT = 0; idleT = 0;
+  particles.length = 0; solver = null; dragging = false; hasPrev = false; lastMistakeWrong = 0; lastMistakeT = 0;
+  attempts[i] = (attempts[i] || 0) + 1;
+  if (!silent && !HEADLESS) {
+    A.track('level_start', { level: i });
+    if (i === 0 && !tutDone && !tutStarted) { tutStarted = true; A.track('tutorial_start'); }
+  }
+  return state();
+}
+
+// ------------------------------------------------------------------ simulation
+function emitStep() {
+  var e = 0;
+  for (var k = 0; k < srcs.length; k++) {
+    var s = srcs[k];
+    if (!s.open || s.left <= 0) continue;
+    var x = s.x + ((Math.random() * 3) | 0) - 1, idx = SRC_Y * W + x;
+    if (t[idx] !== EMPTY) continue;
+    var l = s.layers[s.li];
+    t[idx] = SAND; a[idx] = l.c | (((Math.random() * 8) | 0) << 3);
+    s.left--; s.layerLeft--; e++;
+    if (s.layerLeft <= 0) {
+      s.li++;
+      if (s.li < s.layers.length) { s.layerLeft = s.layers[s.li].n; s.open = false; s.paused = true; }
+      else s.open = false;
+    }
+  }
+  return e;
+}
+
+function simStep() {
+  var moved = 0;
+  for (var y = H - 2; y >= 0; y--) {
+    var row = y * W, lr = ((y + frameNo) & 1) === 0;
+    for (var k = 0; k < W; k++) {
+      var x = lr ? k : W - 1 - k, i = row + x;
+      if (t[i] !== SAND) continue;
+      var b = i + W, d = -1;
+      if (t[b] === EMPTY) d = b;
+      else if (Math.random() < 0.5) {
+        if (x > 0 && t[b - 1] === EMPTY) d = b - 1; else if (x < W - 1 && t[b + 1] === EMPTY) d = b + 1;
+      } else {
+        if (x < W - 1 && t[b + 1] === EMPTY) d = b + 1; else if (x > 0 && t[b - 1] === EMPTY) d = b - 1;
+      }
+      if (d < 0) continue;
+      t[d] = SAND; a[d] = a[i]; t[i] = EMPTY; a[i] = 0; moved++;
+      if (y + 1 >= WALL_TOP && zoneX[d - (y + 1) * W] < 0) { t[d] = EMPTY; a[d] = 0; lost++; }
+    }
+  }
+  return moved;
+}
+
+function countJars() {
+  for (var j = 0; j < jars.length; j++) {
+    var J = jars[j]; J.per[1] = J.per[2] = J.per[3] = J.per[4] = 0;
+    for (var y = COUNT_Y; y < H; y++) for (var x = J.x0; x <= J.x1; x++) {
+      var i = y * W + x; if (t[i] === SAND) J.per[a[i] & 7]++;
+    }
+    var own = 0, tot = J.per[1] + J.per[2] + J.per[3] + J.per[4];
+    J.acc.forEach(function (c) { own += J.per[c]; });
+    J.own = own; J.wrong = tot - own;
+  }
+}
+
+function toggleValve(k) {
+  var s = srcs[k]; if (!s || s.left <= 0) return false;
+  s.open = !s.open; s.paused = false; s.ever = true; quietFrames = 0; stallT = 0;
+  sfx('valve');
+  return true;
+}
+
+// dig: erase DIRT within radius 2.5 cells of (fx,fy) (cell units, float)
+function digAt(fx, fy) {
+  var n = 0, x0 = Math.floor(fx - 3), x1 = Math.ceil(fx + 3), y0 = Math.floor(fy - 3), y1 = Math.ceil(fy + 3);
+  for (var y = y0; y <= y1; y++) {
+    if (y < 0 || y >= H) continue;
+    for (var x = x0; x <= x1; x++) {
+      if (x < 0 || x >= W) continue;
+      var dx = x + 0.5 - fx, dy = y + 0.5 - fy;
+      if (dx * dx + dy * dy > 6.25) continue;
+      var i = y * W + x;
+      if (t[i] !== DIRT) continue;
+      if (budget <= 0) { shakeT = 0.35; return n; }
+      t[i] = EMPTY; budget--; dugTotal++; n++;
+      if (n % 3 === 0 && particles.length < 260 && !HEADLESS) {
+        var col = dirtLut[(noise[i] & 255)];
+        particles.push({ k: 0, x: (x + 0.5) * CELL, y: SIM_Y + (y + 0.5) * CELL, vx: (Math.random() - 0.5) * 70, vy: -30 - Math.random() * 60, l: 0.5 + Math.random() * 0.3, c: col, s: 1.5 + Math.random() * 1.5 });
+      }
+    }
+  }
+  if (n > 0) { stallT = 0; sfx('dig'); }
+  return n;
+}
+function digLine(x0, y0, x1, y1) {
+  var dx = x1 - x0, dy = y1 - y0, d = Math.sqrt(dx * dx + dy * dy), steps = Math.max(1, Math.ceil(d / 1.2));
+  for (var s = 0; s <= steps; s++) digAt(x0 + dx * s / steps, y0 + dy * s / steps);
+}
+function digPoly(p) { for (var i = 1; i < p.length; i++) digLine(p[i - 1][0], p[i - 1][1], p[i][0], p[i][1]); }
+
+function noteAction(kind) {
+  actions++; lastAct = performance.now(); idleT = 0;
+  if (HEADLESS) return;
+  if (!firstAction) { firstAction = true; A.track('first_action', { level: lvIndex }); }
+  // flowing: a source is open while the player acts (hypothesis H3 — intervening during the flow)
+  A.track('action', { level: lvIndex, kind: kind, flowing: srcs.some(function (s) { return s.open; }) });
+}
+
+function endLevel(win, reason) {
+  if (status !== 'playing') return;
+  status = win ? 'won' : 'lost'; failReason = reason || ''; ovT = 0;
+  srcs.forEach(function (s) { s.open = false; });
+  if (win) {
+    if (!HEADLESS) {
+      A.track('level_complete', { level: lvIndex, timeMs: Math.round(timeMs), actions: actions, attempt: attempts[lvIndex] });
+      if (lvIndex === 0 && !tutDone) { tutDone = true; A.track('tutorial_complete'); try { localStorage.setItem('sand-channel_tut', '1'); } catch (e) {} }
+      reached = Math.max(reached, Math.min(LEVELS.length - 1, lvIndex + 1));
+      try { localStorage.setItem('sand-channel_reached', String(reached)); } catch (e) {}
+      confetti(); sfx('win');
+    }
+  } else if (!HEADLESS) {
+    A.track('level_fail', { level: lvIndex, timeMs: Math.round(timeMs), actions: actions, reason: failReason });
+    sfx('fail');
+  }
+}
+
+function update(dt) {
+  if (status === 'playing') {
+    timeMs += dt * 1000;
+    solverTick();
+    simAcc = Math.min(simAcc + dt * SIM_HZ, 6);
+    var steps = simAcc | 0; simAcc -= steps;
+    var moved = 0, emitted = 0;
+    var t0 = performance.now();
+    for (var k = 0; k < steps; k++) { emitted += emitStep(); moved += simStep(); frameNo++; }
+    perf.sim += ((performance.now() - t0) / Math.max(1, steps) - perf.sim) * 0.1;
+    movedAvg += (moved - movedAvg) * 0.2;
+    var act = moved + emitted;
+    if (steps > 0) { if (act === 0) { quietFrames++; stallT += dt; } else { quietFrames = 0; stallT = 0; } }
+    countJars();
+    // win / fail
+    var win = true, contam = false;
+    for (var j = 0; j < jars.length; j++) {
+      var J = jars[j];
+      var ok = J.own >= 0.9 * J.target;
+      if (J.needEach) J.acc.forEach(function (c) { if (J.per[c] < J.needEach) ok = false; });
+      if (!ok || J.wrong > 0.1 * J.target) win = false;
+      if (J.wrong > 0.1 * J.target) contam = true;
+      if (!J.done && J.own >= 0.9 * J.target) { J.done = true; J.flash = 1; sparkBurst(J); sfx('pop'); }
+    }
+    var tw = 0; jars.forEach(function (J) { tw += J.wrong; });
+    var now = performance.now();
+    if (tw > lastMistakeWrong + 4 && now - lastMistakeT > 1500) {
+      lastMistakeT = now; lastMistakeWrong = tw; flashT = 0.4;
+      if (!HEADLESS) A.track('mistake', { level: lvIndex, wrong: tw });
+    }
+    if (win) endLevel(true);
+    else if (contam) endLevel(false, 'contam');
+    else {
+      var exhausted = srcs.every(function (s) { return s.left <= 0; });
+      var pending = srcs.some(function (s) { return s.left > 0 && !s.open; });
+      if (exhausted && stallT > 2.2) endLevel(false, 'sand');
+      else if (budget <= 0 && !pending && stallT > 2.2) endLevel(false, 'budget');
+    }
+    srcs.forEach(function (s) { if (s.open) s.wheel += dt * 6; });
+    idleT += dt;
+  } else ovT += dt;
+  for (var p = particles.length - 1; p >= 0; p--) {
+    var P = particles[p]; P.l -= dt;
+    if (P.l <= 0) { particles[p] = particles[particles.length - 1]; particles.pop(); continue; }
+    P.x += P.vx * dt; P.y += P.vy * dt; P.vy += (P.k === 2 ? 220 : 300) * dt; if (P.k === 1) P.vy -= 280 * dt;
+  }
+  if (shakeT > 0) shakeT -= dt;
+  if (flashT > 0) flashT -= dt;
+  jars.forEach(function (J) { J.disp += (Math.min(1, J.own / J.target) - J.disp) * 0.18; if (J.flash > 0) J.flash -= dt; });
+}
+
+// solver (QA): executes the level's scripted solution through the real game rules
+function solverTick() {
+  if (!solver) return;
+  var s = solver;
+  if (s.wait !== null) {
+    if (s.wait === 'q') { if (quietFrames >= 25) s.wait = null; else return; }
+    else { if (--s.wait <= 0) s.wait = null; else return; }
+  }
+  var op = s.ops[s.i++];
+  if (!op) { solver = null; return; }
+  quietFrames = 0;
+  if (op.d) digPoly(op.d); else if (op.t !== undefined) toggleValve(op.t); else if (op.w !== undefined) s.wait = op.w;
+}
+
+function state() {
+  return {
+    level: lvIndex, status: status, reason: failReason, budget: budget, budgetMax: budgetMax, dug: dugTotal,
+    lost: lost, timeMs: Math.round(timeMs), actions: actions, attempt: attempts[lvIndex] || 1,
+    jars: jars.map(function (J) { return { own: J.own, wrong: J.wrong, target: J.target, pct: Math.round(100 * Math.min(1, J.own / J.target)) }; }),
+    sources: srcs.map(function (s) { return { left: s.left, open: s.open }; }),
+    fps: Math.round(perf.fps), simMs: +perf.sim.toFixed(2), rendMs: +perf.rend.toFixed(2), solver: !!solver
+  };
+}
+
+// ------------------------------------------------------------------ particles / fx
+function confetti() {
+  for (var i = 0; i < 90; i++) {
+    var c = COLS[1 + ((Math.random() * 4) | 0)];
+    particles.push({ k: 2, x: VW / 2 + (Math.random() - 0.5) * 120, y: 250, vx: (Math.random() - 0.5) * 320, vy: -180 - Math.random() * 260, l: 1.6 + Math.random(), c: pack(c[0], c[1], c[2]), s: 2 + Math.random() * 3 });
+  }
+}
+function sparkBurst(J) {
+  var cx = (J.x0 + J.x1 + 1) / 2 * CELL, cy = SIM_Y + (WALL_TOP - 8) * CELL;
+  for (var i = 0; i < 26; i++) {
+    var ang = Math.random() * 6.283, sp = 40 + Math.random() * 110;
+    particles.push({ k: 1, x: cx, y: cy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 40, l: 0.7 + Math.random() * 0.5, c: pack(255, 240, 180), s: 2 + Math.random() * 2 });
+  }
+}
+
+// ------------------------------------------------------------------ audio
+var ac = null, master = null, hissGain = null, noiseBuf = null, lastDigSnd = 0;
+function audioInit() {
+  if (ac || HEADLESS) return;
+  try {
+    var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    ac = new AC(); master = ac.createGain(); master.gain.value = muted ? 0 : 0.8; master.connect(ac.destination);
+    noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+    var d = noiseBuf.getChannelData(0); for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    var src = ac.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    var bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 3200; bp.Q.value = 0.6;
+    hissGain = ac.createGain(); hissGain.gain.value = 0;
+    src.connect(bp); bp.connect(hissGain); hissGain.connect(master); src.start();
+  } catch (e) { ac = null; }
+}
+function noiseBurst(freq, dur, vol, type) {
+  if (!ac) return;
+  var s = ac.createBufferSource(); s.buffer = noiseBuf;
+  var f = ac.createBiquadFilter(); f.type = type || 'lowpass'; f.frequency.value = freq;
+  var g = ac.createGain(); g.gain.setValueAtTime(vol, ac.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
+  s.connect(f); f.connect(g); g.connect(master); s.start(0, Math.random() * 0.5, dur + 0.05);
+}
+function tone(f0, f1, dur, vol, delay) {
+  if (!ac) return;
+  var o = ac.createOscillator(), g = ac.createGain(), t0 = ac.currentTime + (delay || 0);
+  o.type = 'sine'; o.frequency.setValueAtTime(f0, t0); o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+  g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + dur + 0.02);
+}
+function sfx(k) {
+  if (!ac || muted) return;
+  var now = performance.now();
+  if (k === 'dig') { if (now - lastDigSnd < 70) return; lastDigSnd = now; noiseBurst(900 + Math.random() * 400, 0.09, 0.22, 'lowpass'); }
+  else if (k === 'valve') { tone(220, 140, 0.12, 0.25); noiseBurst(1800, 0.08, 0.1, 'bandpass'); }
+  else if (k === 'pop') { tone(520, 980, 0.14, 0.3); tone(780, 1400, 0.16, 0.18, 0.08); }
+  else if (k === 'win') { [523, 659, 784, 1047].forEach(function (f, i) { tone(f, f * 1.01, 0.3, 0.25, i * 0.1); }); }
+  else if (k === 'fail') { tone(300, 110, 0.5, 0.3); }
+}
+function setMuted(m) {
+  muted = m; try { localStorage.setItem('sand-channel_muted', m ? '1' : '0'); } catch (e) {}
+  if (master) master.gain.value = m ? 0 : 0.8;
+}
+function audioFrame() {
+  if (!ac || !hissGain) return;
+  var tgt = muted || status !== 'playing' ? 0 : Math.min(0.13, movedAvg * 0.0009);
+  hissGain.gain.setTargetAtTime(tgt, ac.currentTime, 0.08);
+}
+
+// ------------------------------------------------------------------ rendering
+function renderSim() {
+  for (var y = 0; y < H; y++) {
+    var row = y * W, band = (y >> 3) & 3;
+    for (var x = 0; x < W; x++) {
+      var i = row + x, v = t[i], c;
+      if (v === EMPTY) c = (y >= WALL_TOP && zoneX[x] < 0) ? pitLut[noise[i] >> 6] : bgLut[(y << 2) + (noise[i] >> 6)];
+      else if (v === SAND) {
+        var aa = a[i], col = aa & 7;
+        if (y >= WALL_TOP && mixZone[x]) col = G;
+        c = sandLut[(col << 4) + (aa >> 3) + ((y > 0 && t[i - W] === EMPTY) ? 8 : 0)];
+      } else if (v === DIRT) {
+        var m = 0;
+        if (y > 0 && t[i - W] !== DIRT && t[i - W] !== ROCK) m = 1;
+        else if ((x > 0 && t[i - 1] === EMPTY) || (x < W - 1 && t[i + 1] === EMPTY) || (y < H - 1 && t[i + W] === EMPTY)) m = 2;
+        c = dirtLut[((m * 4 + band) << 8) + noise[i]];
+      } else {
+        c = rockLut[((y > 0 && t[i - W] === EMPTY ? 1 : 0) << 8) + noise[i]];
+      }
+      buf[i] = c;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+}
+
+function rr(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function rgba(c, al) { return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + al + ')'; }
+function jarColor(J) { return J.mix ? COLS[G] : COLS[J.acc[0]]; }
+
+function drawJar(J, time) {
+  var gx = J.x0 * CELL, gw = (J.x1 - J.x0 + 1) * CELL, gy = SIM_Y + WALL_TOP * CELL, gh = (H - WALL_TOP) * CELL;
+  ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fillRect(gx, gy, gw, gh);
+  var gr = ctx.createLinearGradient(gx, 0, gx + gw, 0);
+  gr.addColorStop(0, 'rgba(255,255,255,0.22)'); gr.addColorStop(0.12, 'rgba(255,255,255,0.02)'); gr.addColorStop(0.9, 'rgba(255,255,255,0.0)'); gr.addColorStop(1, 'rgba(255,255,255,0.12)');
+  ctx.fillStyle = gr; ctx.fillRect(gx, gy, gw, gh);
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1.5; ctx.strokeRect(gx - 1, gy - 1, gw + 2, gh);
+  // color tag on the lip
+  if (J.mix) { ctx.fillStyle = rgba(COLS[Y], 0.95); ctx.fillRect(gx - 3, gy - 4, gw / 2 + 3, 4); ctx.fillStyle = rgba(COLS[B], 0.95); ctx.fillRect(gx + gw / 2, gy - 4, gw / 2 + 3, 4); }
+  else { ctx.fillStyle = rgba(jarColor(J), 0.95); ctx.fillRect(gx - 3, gy - 4, gw + 6, 4); }
+  // ring
+  var cx = gx + gw / 2, cy = SIM_Y + (WALL_TOP - 17) * CELL, rad = 15, col = jarColor(J);
+  ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.arc(cx, cy, rad, 0, 6.2832); ctx.stroke();
+  ctx.strokeStyle = rgba(col, 1); ctx.lineCap = 'round';
+  if (J.disp > 0.003) { ctx.beginPath(); ctx.arc(cx, cy, rad, -1.5708, -1.5708 + 6.2832 * J.disp); ctx.stroke(); }
+  if (J.wrong > 0) {
+    var wf = Math.min(1, J.wrong / (0.1 * J.target));
+    ctx.strokeStyle = 'rgba(255,60,60,0.95)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx, cy, rad + 6, -1.5708, -1.5708 + 6.2832 * wf); ctx.stroke();
+  }
+  ctx.lineCap = 'butt';
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 11px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(Math.round(100 * J.disp) + '', cx, cy + 0.5);
+  // sparkles
+  var full = J.own >= 0.9 * J.target, nsp = full ? 6 : 2;
+  for (var s = 0; s < nsp; s++) {
+    var ph = time * (0.9 + s * 0.23) + s * 1.7, tw = Math.max(0, Math.sin(ph * 3)), sx = gx + ((s * 37 + 11) % 100) / 100 * gw, sy = gy + 2 + ((s * 53 + 7) % 100) / 100 * 22;
+    if (tw > 0.05) star(sx, sy, 2 + tw * 3, 'rgba(255,255,255,' + (tw * (full ? 0.95 : 0.5)) + ')');
+  }
+  if (J.flash > 0) { ctx.fillStyle = 'rgba(255,255,255,' + (J.flash * 0.45) + ')'; ctx.fillRect(gx, gy, gw, gh); }
+}
+function star(x, y, r, fill) {
+  ctx.fillStyle = fill; ctx.beginPath();
+  ctx.moveTo(x, y - r); ctx.lineTo(x + r * 0.25, y - r * 0.25); ctx.lineTo(x + r, y); ctx.lineTo(x + r * 0.25, y + r * 0.25);
+  ctx.lineTo(x, y + r); ctx.lineTo(x - r * 0.25, y + r * 0.25); ctx.lineTo(x - r, y); ctx.lineTo(x - r * 0.25, y - r * 0.25); ctx.closePath(); ctx.fill();
+}
+
+var WHEEL_Y = 50;
+function drawFaucet(s, time) {
+  var x = (s.x + 0.5) * CELL, l = s.layers[Math.min(s.li, s.layers.length - 1)], col = COLS[l.c], nozY = SIM_Y + SRC_Y * CELL - 3;
+  var pg = ctx.createLinearGradient(x - 9, 0, x + 9, 0);
+  pg.addColorStop(0, '#6c7280'); pg.addColorStop(0.35, '#c8ced9'); pg.addColorStop(1, '#4c5260');
+  ctx.fillStyle = pg; ctx.fillRect(x - 8, 34, 16, nozY - 42);
+  ctx.beginPath(); ctx.moveTo(x - 12, nozY - 10); ctx.lineTo(x + 12, nozY - 10); ctx.lineTo(x + 7, nozY); ctx.lineTo(x - 7, nozY); ctx.closePath(); ctx.fillStyle = pg; ctx.fill();
+  ctx.fillStyle = rgba(col, 1); ctx.fillRect(x - 7, nozY - 3, 14, 3);
+  // supply ring
+  var frac = s.total ? s.left / s.total : 0;
+  ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.arc(x, WHEEL_Y, 17, 0, 6.2832); ctx.stroke();
+  if (frac > 0) { ctx.strokeStyle = rgba(col, 1); ctx.beginPath(); ctx.arc(x, WHEEL_Y, 17, -1.5708, -1.5708 + 6.2832 * frac); ctx.stroke(); }
+  // wheel
+  ctx.fillStyle = s.open ? rgba(col, 1) : (s.left > 0 ? '#e8e4f0' : '#5a566a');
+  ctx.beginPath(); ctx.arc(x, WHEEL_Y, 11, 0, 6.2832); ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 2;
+  for (var k = 0; k < 3; k++) { var an = s.wheel + k * 1.0472; ctx.beginPath(); ctx.moveTo(x + Math.cos(an) * 9, WHEEL_Y + Math.sin(an) * 9); ctx.lineTo(x - Math.cos(an) * 9, WHEEL_Y - Math.sin(an) * 9); ctx.stroke(); }
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.arc(x, WHEEL_Y, 3, 0, 6.2832); ctx.fill();
+  if (!s.open && s.left > 0 && status === 'playing') {
+    var pu = 0.5 + 0.5 * Math.sin(time * 5);
+    ctx.strokeStyle = 'rgba(255,255,255,' + (0.35 + 0.5 * pu) + ')'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, WHEEL_Y, 22 + pu * 4, 0, 6.2832); ctx.stroke();
+  }
+}
+
+function drawHand(x, y, press) {
+  ctx.save(); ctx.translate(x, y); var s = press ? 0.88 : 1; ctx.scale(s, s);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(3, 30, 13, 5, 0, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.95)'; ctx.strokeStyle = 'rgba(40,30,60,0.7)'; ctx.lineWidth = 1.5;
+  rr(-6, 0, 12, 26, 6); ctx.fill(); ctx.stroke();
+  rr(-10, 18, 22, 18, 8); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.arc(0, 0, 14, 0, 6.2832); ctx.fill();
+  ctx.restore();
+}
+
+function hintPos(time) {
+  var p = lv.hint, tot = 0, segs = [], i;
+  for (i = 1; i < p.length; i++) { var l = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); segs.push(l); tot += l; }
+  var u = ((time * 0.35) % 1.4) / 1.2; u = Math.min(1, u) * tot;
+  for (i = 0; i < segs.length; i++) { if (u <= segs[i]) { var f = segs[i] ? u / segs[i] : 0; return [p[i][0] + (p[i + 1][0] - p[i][0]) * f, p[i][1] + (p[i + 1][1] - p[i][1]) * f]; } u -= segs[i]; }
+  return p[p.length - 1];
+}
+
+function drawHints(time) {
+  if (status !== 'playing' || !lv.hint) return;
+  var showHint = (lvIndex === 0 && !tutDone && dugTotal < 260) || (dugTotal === 0 && idleT > 7);
+  var tapHint = lvIndex === 0 && !tutDone && dugTotal >= 260 && !srcs[0].ever;
+  if (showHint && !dragging) {
+    ctx.setLineDash([6, 8]); ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 3; ctx.beginPath();
+    lv.hint.forEach(function (p, i) { var X = (p[0] + 0.5) * CELL, Y2 = SIM_Y + p[1] * CELL; if (i) ctx.lineTo(X, Y2); else ctx.moveTo(X, Y2); });
+    ctx.stroke(); ctx.setLineDash([]);
+    var hp = hintPos(time); drawHand((hp[0] + 0.5) * CELL - 2, SIM_Y + hp[1] * CELL - 2, true);
+  } else if (tapHint) {
+    var sx = (srcs[0].x + 0.5) * CELL; drawHand(sx + 4, WHEEL_Y + 2 + Math.sin(time * 6) * 4, Math.sin(time * 6) > 0);
+  }
+}
+
+function drawHUD() {
+  // level badge
+  rr(10, 8, 46, 24, 12); ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 13px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('LV ' + (lvIndex + 1), 33, 20.5);
+  // dig meter
+  var mx = 66, my = 13, mw = 184, mh = 14, f = Math.max(0, budget / budgetMax), sh = shakeT > 0 ? Math.sin(shakeT * 90) * 3 : 0;
+  rr(mx + sh, my, mw, mh, 7); ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fill();
+  if (f > 0.005) {
+    var mg = ctx.createLinearGradient(mx, 0, mx + mw, 0); mg.addColorStop(0, f < 0.2 ? '#ff5050' : '#ff9a3c'); mg.addColorStop(1, '#ffe066');
+    rr(mx + 1.5 + sh, my + 1.5, (mw - 3) * f, mh - 3, 5.5); ctx.fillStyle = mg; ctx.fill();
+  }
+  ctx.strokeStyle = shakeT > 0 ? '#ff5050' : 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1.5; rr(mx + sh, my, mw, mh, 7); ctx.stroke();
+  // shovel icon: simple
+  ctx.fillStyle = '#ffd37a'; ctx.beginPath(); ctx.arc(mx - 8, my + 7, 6, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = '#7a4a1e'; ctx.fillRect(mx - 9, my + 3, 2, 8); ctx.fillRect(mx - 12, my + 9, 8, 2);
+  // sound
+  ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.arc(286, 20, 14, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(280, 17); ctx.lineTo(284, 17); ctx.lineTo(289, 13); ctx.lineTo(289, 27); ctx.lineTo(284, 23); ctx.lineTo(280, 23); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = muted ? '#ff6060' : '#fff'; ctx.lineWidth = 2;
+  if (muted) { ctx.beginPath(); ctx.moveTo(279, 29); ctx.lineTo(295, 11); ctx.stroke(); }
+  else { ctx.beginPath(); ctx.arc(289, 20, 5, -0.9, 0.9); ctx.stroke(); }
+  // restart
+  ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.arc(324, 20, 14, 0, 6.2832); ctx.fill();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(324, 20, 6, 0.6, 5.6); ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(329, 12); ctx.lineTo(333, 19); ctx.lineTo(325, 18); ctx.closePath(); ctx.fill();
+  if (debug) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(4, VH - 34, 190, 30);
+    ctx.fillStyle = '#9f9'; ctx.font = '11px monospace'; ctx.textAlign = 'left';
+    ctx.fillText(perf.fps.toFixed(0) + ' fps  sim ' + perf.sim.toFixed(2) + 'ms  draw ' + perf.rend.toFixed(2) + 'ms', 8, VH - 24);
+    ctx.fillText('lost ' + lost + ' dpr ' + dpr + ' ' + canvas.width + 'x' + canvas.height, 8, VH - 11);
+  }
+}
+
+var BTN = { next: [222, 372, 36], replay: [138, 372, 24], retry: [180, 372, 38] };
+function drawBtn(b, kind) {
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.arc(b[0], b[1] + 4, b[2], 0, 6.2832); ctx.fill();
+  var g = ctx.createLinearGradient(0, b[1] - b[2], 0, b[1] + b[2]);
+  if (kind === 'replay') { g.addColorStop(0, '#9aa3ff'); g.addColorStop(1, '#5f68d8'); } else { g.addColorStop(0, '#8aef7a'); g.addColorStop(1, '#2fb84a'); }
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b[0], b[1], b[2], 0, 6.2832); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#fff';
+  if (kind === 'next') { ctx.beginPath(); ctx.moveTo(b[0] - 10, b[1] - 15); ctx.lineTo(b[0] + 15, b[1]); ctx.lineTo(b[0] - 10, b[1] + 15); ctx.closePath(); ctx.fill(); }
+  else { var r = b[2] * 0.42; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.arc(b[0], b[1], r, 0.7, 5.5); ctx.stroke(); ctx.beginPath(); ctx.moveTo(b[0] + r + 5, b[1] - r * 0.6 - 4); ctx.lineTo(b[0] + r + 2, b[1] - r * 0.1 + 6); ctx.lineTo(b[0] + r - 7, b[1] - r * 0.5); ctx.closePath(); ctx.fill(); }
+}
+function drawOverlay() {
+  var need = status === 'won' ? 0.5 : 0.35;
+  if (status === 'playing' || ovT < need) return;
+  var k = Math.min(1, (ovT - need) / 0.3), e = 1 - Math.pow(1 - k, 3);
+  ctx.fillStyle = 'rgba(12,8,24,' + (0.62 * e) + ')'; ctx.fillRect(0, 0, VW, VH);
+  ctx.save(); ctx.translate(VW / 2, 330); ctx.scale(0.8 + 0.2 * e, 0.8 + 0.2 * e); ctx.translate(-VW / 2, -330); ctx.globalAlpha = e;
+  rr(50, 190, 260, 240, 28); var pg = ctx.createLinearGradient(0, 190, 0, 430); pg.addColorStop(0, '#3b2a58'); pg.addColorStop(1, '#241838'); ctx.fillStyle = pg; ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff'; ctx.font = 'bold 30px system-ui,sans-serif';
+  if (status === 'won') {
+    ctx.fillText('Nice!', VW / 2, 232);
+    var fr = budget / budgetMax, stars = fr > 0.4 ? 3 : fr > 0.2 ? 2 : 1;
+    for (var s = 0; s < 3; s++) star(VW / 2 + (s - 1) * 52, 295, s < stars ? 22 : 15, s < stars ? '#ffd54a' : 'rgba(255,255,255,0.2)');
+    ctx.font = '13px system-ui,sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.fillText((timeMs / 1000).toFixed(1) + 's  -  ' + actions + (actions === 1 ? ' action' : ' actions'), VW / 2, 342);
+    drawBtn(BTN.replay, 'replay'); drawBtn(BTN.next, 'next');
+  } else {
+    ctx.fillText(failReason === 'contam' ? 'Mixed up!' : failReason === 'budget' ? 'Out of digs' : failReason === 'sand' ? 'Not enough sand' : 'Failed', VW / 2, 240);
+    var rc = failReason === 'contam' ? '#ff6a6a' : '#ffb04a';
+    ctx.fillStyle = rc; ctx.beginPath(); ctx.arc(VW / 2, 298, 24, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#241838'; ctx.font = 'bold 30px system-ui,sans-serif'; ctx.fillText('!', VW / 2, 299);
+    drawBtn(BTN.retry, 'replay');
+  }
+  ctx.restore(); ctx.globalAlpha = 1;
+}
+
+function render(time) {
+  ctx.setTransform(sc * dpr, 0, 0, sc * dpr, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = '#120c1c'; ctx.fillRect(0, 0, VW, VH);
+  renderSim();
+  ctx.drawImage(off, 0, SIM_Y, W * CELL, H * CELL);
+  ctx.imageSmoothingEnabled = true;
+  var vg = ctx.createLinearGradient(0, 0, 0, VH); vg.addColorStop(0, 'rgba(0,0,0,0.25)'); vg.addColorStop(0.2, 'rgba(0,0,0,0)'); vg.addColorStop(0.8, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.3)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
+  jars.forEach(function (J) { drawJar(J, time); });
+  srcs.forEach(function (s) { drawFaucet(s, time); });
+  // particles
+  for (var i = 0; i < particles.length; i++) {
+    var P = particles[i], al = Math.min(1, P.l * 2.5);
+    if (P.k === 1) star(P.x, P.y, P.s * (0.6 + P.l), 'rgba(255,245,200,' + al + ')');
+    else { var c = P.c; ctx.fillStyle = 'rgba(' + (c & 255) + ',' + ((c >> 8) & 255) + ',' + ((c >> 16) & 255) + ',' + al + ')'; ctx.fillRect(P.x, P.y, P.s, P.s); }
+  }
+  drawHints(time);
+  if (dragging && status === 'playing') {
+    ctx.strokeStyle = budget > 0 ? 'rgba(255,255,255,0.8)' : 'rgba(255,80,80,0.9)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(px, py, 2.5 * CELL, 0, 6.2832); ctx.stroke();
+  }
+  if (flashT > 0) { ctx.fillStyle = 'rgba(255,50,50,' + flashT * 0.3 + ')'; ctx.fillRect(0, 0, VW, VH); }
+  drawHUD();
+  drawOverlay();
+}
+
+// ------------------------------------------------------------------ input
+function toLogical(e) {
+  var r = canvas.getBoundingClientRect();
+  return [(e.clientX - r.left) / r.width * VW, (e.clientY - r.top) / r.height * VH];
+}
+function hit(b, x, y, pad) { return Math.hypot(x - b[0], y - b[1]) <= b[2] + (pad || 0); }
+function restartLevel() {
+  if (!HEADLESS) A.track('restart', { level: lvIndex });
+  loadLevel(lvIndex);
+}
+function nextLevel() {
+  var n = (lvIndex + 1) % LEVELS.length;
+  if (!HEADLESS) A.track('next_level_start', { level: n });
+  loadLevel(n);
+}
+
+canvas.addEventListener('pointerdown', function (e) {
+  e.preventDefault();
+  try { canvas.setPointerCapture(e.pointerId); } catch (er) {}
+  audioInit(); if (ac && ac.state === 'suspended') ac.resume();
+  var p = toLogical(e), x = p[0], y = p[1];
+  if (status !== 'playing') {
+    var need = status === 'won' ? 0.5 : 0.35;
+    if (ovT < need + 0.25) return;
+    if (status === 'won') { if (hit(BTN.next, x, y, 6)) nextLevel(); else if (hit(BTN.replay, x, y, 6)) restartLevel(); }
+    else if (hit(BTN.retry, x, y, 6)) restartLevel();
+    return;
+  }
+  if (hit([324, 20, 14], x, y, 8)) { restartLevel(); return; }
+  if (hit([286, 20, 14], x, y, 8)) { setMuted(!muted); return; }
+  if (x < 60 && y < 36) { var nw = performance.now(); badgeTaps = badgeTaps.filter(function (q) { return nw - q < 900; }); badgeTaps.push(nw); if (badgeTaps.length >= 3) { debug = !debug; badgeTaps = []; } return; }
+  for (var k = 0; k < srcs.length; k++) {
+    if (hit([(srcs[k].x + 0.5) * CELL, WHEEL_Y, 18], x, y, 10)) { if (toggleValve(k)) noteAction('valve'); return; }
+  }
+  dragging = true; px = x; py = y; hasPrev = false;
+  noteAction('dig');
+  digFrom(x, y);
+}, { passive: false });
+function digFrom(x, y) {
+  var cx = x / CELL, cy = (y - SIM_Y) / CELL;
+  if (hasPrev) digLine(ppx, ppy, cx, cy); else digAt(cx, cy);
+  ppx = cx; ppy = cy; hasPrev = true;
+}
+canvas.addEventListener('pointermove', function (e) {
+  if (!dragging) return; e.preventDefault();
+  var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
+  if (evs && evs.length) evs.forEach(function (ev) { var p = toLogical(ev); px = p[0]; py = p[1]; if (status === 'playing') digFrom(px, py); });
+  else { var p = toLogical(e); px = p[0]; py = p[1]; if (status === 'playing') digFrom(px, py); }
+}, { passive: false });
+function endDrag() { dragging = false; hasPrev = false; }
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+window.addEventListener('keydown', function (e) {
+  if (e.key === 'd' || e.key === 'D') debug = !debug;
+  else if (e.key === 'r' || e.key === 'R') restartLevel();
+  else if (e.key === 'm' || e.key === 'M') setMuted(!muted);
+});
+
+// ------------------------------------------------------------------ loop
+var lastT = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  var dt = Math.min(0.05, (now - lastT) / 1000 || 0.016); lastT = now;
+  frameTimes.push(now); while (frameTimes.length > 60) frameTimes.shift();
+  if (frameTimes.length > 5) perf.fps = (frameTimes.length - 1) * 1000 / (now - frameTimes[0]);
+  update(dt);
+  var r0 = performance.now();
+  render(now / 1000);
+  perf.rend += ((performance.now() - r0) - perf.rend) * 0.1;
+  audioFrame();
+}
+
+// ------------------------------------------------------------------ QA API
+function autoWin() { if (status === 'playing') endLevel(true); return state(); }
+function autoFail() { if (status === 'playing') endLevel(false, 'debug'); return state(); }
+function autoSolve() { solver = { ops: lv.sol.slice(), i: 0, wait: null }; return state(); }
+function solveCheck(i) {
+  loadLevel(i, true); autoSolve();
+  var f = 0; while (f < 9000 && status === 'playing') { update(1 / 60); f++; }
+  var s = state(); s.frames = f; return s;
+}
+window.__game = {
+  levels: LEVELS.length, loadLevel: loadLevel, state: state, autoWin: autoWin, autoFail: autoFail, autoSolve: autoSolve,
+  solveCheck: solveCheck, restart: restartLevel, next: nextLevel,
+  setDebug: function (v) { debug = !!v; }, perf: function () { return { fps: perf.fps, simMs: perf.sim, rendMs: perf.rend }; }
+};
+
+var startLv = reached;
+try { var qs = new URLSearchParams(location.search); if (qs.get('level') != null) startLv = parseInt(qs.get('level'), 10) || 0; if (qs.get('debug')) debug = true; } catch (e) {}
+loadLevel(Math.min(startLv, LEVELS.length - 1));
+if (!HEADLESS) requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
