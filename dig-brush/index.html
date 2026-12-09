@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Dig Brush — раскопки</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% 30%,#2b1d2a 0%,#0f0a12 75%);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none;touch-action:manipulation}
+#wrap{position:absolute;left:0;top:0;width:360px;height:640px;transform-origin:0 0;background:#150f17;overflow:hidden;box-shadow:0 0 60px rgba(0,0,0,.6)}
+canvas{position:absolute;left:0;top:0;width:360px;height:428px;touch-action:none;display:block}
+#hud{position:absolute;left:0;top:0;width:360px;height:56px;pointer-events:none;color:#fff}
+#hud .res{position:absolute;top:5px;height:24px;display:flex;align-items:center;font-weight:800;font-size:15px;text-shadow:0 1px 2px #000}
+#hud .res b{margin-left:5px;font-variant-numeric:tabular-nums}
+.ic{display:inline-block;width:16px;height:16px;border-radius:50%}
+.ic.coin{background:radial-gradient(circle at 35% 30%,#fff2a8,#f0b820 55%,#a8730a);box-shadow:0 0 0 1px #6b4a05}
+.ic.gem{border-radius:2px;transform:rotate(45deg) scale(.78);background:linear-gradient(135deg,#9fe8ff,#2e8cff 60%,#1a4fc0);box-shadow:0 0 0 1px #0d2d78}
+.ic.bone{border-radius:3px;width:18px;height:8px;background:#f0e4bf;box-shadow:0 0 0 1px #8b7a4e}
+#btnEnd{position:absolute;right:6px;top:5px;pointer-events:auto;font-size:12px;font-weight:700;color:#e8d6ff;background:rgba(80,50,110,.75);border:1px solid #7a5aa8;border-radius:10px;padding:5px 9px}
+#siteLine{position:absolute;left:8px;top:32px;font-size:11px;color:#d9c9ea;text-shadow:0 1px 2px #000}
+#bar{position:absolute;left:8px;right:8px;top:48px;height:4px;background:rgba(0,0,0,.45);border-radius:3px;overflow:hidden}
+#barFill{display:block;height:100%;width:0;background:linear-gradient(90deg,#ffd45a,#ff8a3a)}
+#toast{position:absolute;left:10px;right:10px;top:64px;text-align:center;pointer-events:none;font-weight:800;font-size:13px;color:#fff;opacity:0;transition:opacity .25s;text-shadow:0 1px 3px #000;background:rgba(40,20,60,.8);border:1px solid #8a63c8;border-radius:12px;padding:6px 8px}
+#panel{position:absolute;left:0;top:428px;width:360px;height:212px;background:linear-gradient(#2a1c33,#1a1220);border-top:2px solid #4b3366;display:flex;flex-direction:column}
+#tabs{display:flex;height:32px;flex:none}
+#tabs button{flex:1;border:0;background:#241830;color:#b9a3d6;font-size:12px;font-weight:700;border-right:1px solid #1a1220;padding:0}
+#tabs button.on{background:#4a3270;color:#fff}
+#tabs button .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ffcf4a;margin-left:3px;vertical-align:middle}
+#list{flex:1;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;padding:4px 6px;-webkit-overflow-scrolling:touch}
+.row{display:flex;align-items:center;gap:6px;padding:5px 4px;border-bottom:1px solid rgba(255,255,255,.07);min-height:34px}
+.row .info{flex:1;min-width:0}
+.row .info b{display:block;font-size:13px;color:#fff}
+.row .info small{display:block;font-size:10.5px;color:#a794c2;line-height:1.25}
+.pips{display:inline-flex;gap:2px;margin-left:4px;vertical-align:middle}.pips i{width:6px;height:6px;border-radius:2px;background:#463259}.pips i.f{background:#ffcf4a}
+button.buy{flex:none;min-width:78px;height:32px;border:0;border-radius:9px;background:linear-gradient(#ffd45a,#e8982a);color:#3a2105;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center;gap:4px;padding:0 8px}
+button.buy.no{background:#3b2d4a;color:#8d7ca3}
+button.buy.done{background:#2f5a3a;color:#bff5c9}
+button.buy .ic{width:11px;height:11px}
+button.buy .ic.gem{width:10px;height:10px}
+#camp{position:static;touch-action:pan-y;display:block;width:336px;height:84px;margin:2px auto 4px;background:linear-gradient(#3a2a4a,#241830);border-radius:10px}
+.grid{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;padding:4px 0}
+.card{border:2px solid #3b2d4a;border-radius:8px;background:#20162a;height:44px;position:relative;display:flex;align-items:center;justify-content:center}
+.card canvas{position:static;width:auto;height:auto;max-width:34px;max-height:34px;touch-action:auto}
+.card em{position:absolute;right:2px;bottom:0;font-size:9px;color:#fff;font-style:normal;text-shadow:0 1px 1px #000}
+.card.q{color:#5b4b70;font-weight:800;font-size:18px}
+.sk{margin:4px 0;font-size:11px;color:#cdbbe6}.sk b{color:#fff}
+.sk .parts{display:flex;gap:3px;margin-top:3px;flex-wrap:wrap}.sk .parts span{font-size:10px;padding:2px 5px;border-radius:6px;background:#2a1d36;color:#6e5c86}.sk .parts span.h{background:#5b8f3a;color:#fff}
+#modal{position:absolute;inset:0;background:rgba(8,4,14,.82);display:none;align-items:center;justify-content:center;z-index:20}
+#modal .box{width:310px;max-height:600px;overflow:auto;background:#2a1c36;border:2px solid #7a5aa8;border-radius:16px;padding:14px;color:#fff;text-align:center}
+#modal h3{margin:0 0 8px;font-size:17px}
+#modal p{margin:6px 0;font-size:13px;color:#d6c6ea}
+#modal .opts{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:6px 0}
+#modal button{border:1px solid #7a5aa8;background:#3b2850;color:#fff;border-radius:10px;padding:8px 11px;font-size:13px;font-weight:700}
+#modal button.sel{background:#ffcf4a;color:#3a2105;border-color:#ffcf4a}
+#modal button.go{background:linear-gradient(#ffd45a,#e8982a);color:#3a2105;border:0;margin-top:8px;padding:10px 20px}
+#modal button.go[disabled]{opacity:.4}
+.sub{font-size:11px;color:#a794c2;text-align:left;margin-top:8px}
+</style>
+</head>
+<body>
+<div id="wrap">
+ <canvas id="c"></canvas>
+ <div id="hud">
+  <div class="res" style="left:8px"><i class="ic coin"></i><b id="vCoin">0</b></div>
+  <div class="res" style="left:112px"><i class="ic gem"></i><b id="vGem">0</b></div>
+  <div class="res" style="left:172px"><i class="ic bone"></i><b id="vBone">0</b></div>
+  <button id="btnEnd">Закончить</button>
+  <div id="siteLine"></div>
+  <div id="bar"><i id="barFill"></i></div>
+ </div>
+ <div id="toast"></div>
+ <div id="panel">
+  <div id="tabs"></div>
+  <div id="list"></div>
+ </div>
+ <div id="modal"><div class="box" id="mbox"></div></div>
+</div>
+<script src="../shared/analytics.js"></script>
+<script>
+(function () {
+'use strict';
+var A = window.StudioAnalytics || { init: function () {}, track: function () {}, source: 'founder' };
+A.init('dig-brush');
+var SRC = A.source, PREVIEW = SRC === 'preview';
+var SIM = false;
+var PFX = 'dig-brush_';
+var T0 = Date.now();
+function track(n, d) { if (SIM || PREVIEW) return; A.track(n, d); }
+
+// ------------------------------------------------------------------ constants
+var W = 120, H = 124, CELL = 3, GY = 56, VW = 360, VH = 428, N = W * H;
+var AIR = 0, SOIL = 1, CLAY = 2, STONE = 3, SAND = 4, ICE = 5, FIND = 6;
+var HPMAX = [0, 10, 28, 70, 5, 30, 1e9];
+var COL = [[30, 22, 27], [118, 82, 55], [168, 100, 68], [112, 116, 128], [228, 192, 124], [150, 208, 238], [0, 0, 0]];
+var RAR_COL = { common: '#cfd8dc', uncommon: '#7be07b', rare: '#5bb8ff', epic: '#ffb13b' };
+var RAR_RU = { common: 'обычная', uncommon: 'необычная', rare: 'редкая', epic: 'эпическая' };
+var HUD_TARGET = { coins: [24, 18], gems: [124, 18], bones: [184, 18] };
+
+// ------------------------------------------------------------------ utilities
+function mulberry(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+var rnd = Math.random;
+function mkNoise(rng, cell) {
+  var gw = Math.ceil(W / cell) + 2, gh = Math.ceil(H / cell) + 2, g = [], i;
+  for (i = 0; i < gw * gh; i++) g.push(rng());
+  return function (x, y) {
+    var fx = x / cell, fy = y / cell, ix = fx | 0, iy = fy | 0, tx = fx - ix, ty2 = fy - iy;
+    tx = tx * tx * (3 - 2 * tx); ty2 = ty2 * ty2 * (3 - 2 * ty2);
+    var a = g[iy * gw + ix], b = g[iy * gw + ix + 1], c = g[(iy + 1) * gw + ix], d = g[(iy + 1) * gw + ix + 1];
+    return (a + (b - a) * tx) * (1 - ty2) + (c + (d - c) * tx) * ty2;
+  };
+}
+function fmt(n) { n = Math.floor(n); if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'; if (n >= 10000) return (n / 1000).toFixed(1) + 'k'; return String(n); }
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+// ------------------------------------------------------------------ find sprites (procedural)
+function ell(c, x, y, rx, ry, col) { c.fillStyle = col; c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, 7); c.fill(); }
+function poly(c, pts, col) { c.fillStyle = col; c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (var i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]); c.closePath(); c.fill(); }
+var BONE = { dino: ['#efe3bf', '#b9a87c'], lizard: ['#e4efc6', '#a3b57f'], mammoth: ['#eadbc2', '#b19772'] };
+function drawPart(c, sk, part, w, h) {
+  var bc = BONE[sk][0], sc = BONE[sk][1], i, n;
+  c.lineCap = 'round';
+  if (part === 'skull') {
+    var dome = sk === 'mammoth' ? 1.15 : 1, flat = sk === 'lizard' ? 0.8 : 1;
+    ell(c, w * .40, h * .46, w * .34 * dome, h * .40 * flat * dome, bc);
+    c.fillStyle = bc; c.fillRect(w * .52, h * (sk === 'lizard' ? .42 : .36), w * (sk === 'mammoth' ? .3 : .44), h * .32 * flat);
+    c.fillStyle = sc; c.fillRect(w * .36, h * .72, w * .6, h * .18);
+    ell(c, w * .42, h * .38, w * .08, h * .1, '#2b2012');
+    for (i = 0; i < 4; i++) poly(c, [[w * (.56 + i * .1), h * .72], [w * (.6 + i * .1), h * .72], [w * (.58 + i * .1), h * .86]], '#fffbe8');
+    ell(c, w * .3, h * .3, w * .1, h * .08, 'rgba(255,255,255,.5)');
+  } else if (part === 'tusk') {
+    c.strokeStyle = '#fff3d6'; c.lineWidth = Math.max(3, h * .3); c.beginPath(); c.moveTo(2, 2); c.quadraticCurveTo(w * .1, h * 1.05, w - 2, h * .8); c.stroke();
+    c.strokeStyle = '#d9c79a'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(3, 4); c.quadraticCurveTo(w * .2, h * .95, w - 3, h * .8); c.stroke();
+  } else if (part === 'spine') {
+    n = Math.max(4, Math.floor(w / 4));
+    for (i = 0; i < n; i++) { var x = 2.5 + i * (w - 5) / (n - 1), y = h * .5 + Math.sin(i * .6) * h * .15; ell(c, x, y, 2.5, h * .4, bc); ell(c, x, y + h * .12, 1.4, h * .2, sc); }
+  } else if (part === 'ribs') {
+    c.fillStyle = bc; c.fillRect(1, 0, w - 2, Math.max(2, h * .12));
+    c.strokeStyle = bc; c.lineWidth = 2;
+    for (i = 0; i < 4; i++) { var x0 = w * (.1 + .22 * i); c.beginPath(); c.moveTo(x0, 1); c.quadraticCurveTo(x0 - w * .04, h * .85, x0 + w * .14, h - 1); c.stroke(); }
+  } else if (part === 'tail') {
+    n = Math.max(5, Math.floor(w / 3));
+    for (i = 0; i < n; i++) { var t = i / (n - 1), s = .35 + .65 * t; ell(c, 2 + i * (w - 4) / (n - 1), h * .5 + Math.sin(i * .5) * h * .1, 1.6 * s + .8, h * .45 * s + .6, bc); }
+  } else if (part === 'leg' || part === 'leg2') {
+    c.fillStyle = bc; c.fillRect(w * .36, h * .14, w * .28, h * .66);
+    ell(c, w * .32, h * .12, w * .26, h * .1, bc); ell(c, w * .68, h * .12, w * .26, h * .1, bc);
+    ell(c, w * .32, h * .82, w * .26, h * .09, bc); ell(c, w * .7, h * .82, w * .26, h * .09, bc);
+    c.fillStyle = sc; c.fillRect(w * .52, h * .16, w * .1, h * .62);
+    if (sk !== 'mammoth') { poly(c, [[w * .2, h * .92], [w * .5, h * .86], [w * .8, h * .96], [w * .5, h]], bc); }
+  } else if (part === 'claw') {
+    poly(c, [[0, h * .9], [w * .12, h * .25], [w * .6, 0], [w, h * .5], [w * .58, h * .32], [w * .32, h * .55], [w * .34, h * .92]], '#fff3d6');
+  }
+}
+var SK = {
+  dino: { name: 'Тираннозавр', parts: ['skull', 'spine', 'ribs', 'tail', 'leg', 'claw'] },
+  lizard: { name: 'Ящер', parts: ['skull', 'spine', 'ribs', 'tail', 'leg'] },
+  mammoth: { name: 'Мамонт', parts: ['skull', 'tusk', 'spine', 'ribs', 'leg', 'leg2', 'tail'] }
+};
+var PART_RU = { skull: 'Череп', spine: 'Позвоночник', ribs: 'Рёбра', tail: 'Хвост', leg: 'Лапа', leg2: 'Задняя лапа', claw: 'Коготь', tusk: 'Бивень' };
+var PART_SZ = { skull: [20, 16], spine: [24, 8], ribs: [20, 16], tail: [26, 8], leg: [10, 20], leg2: [10, 20], claw: [18, 16], tusk: [18, 16] };
+var LAYOUT = {
+  dino: [['tail', 0, 30, 30, 10], ['spine', 24, 22, 44, 10], ['ribs', 30, 28, 34, 26], ['leg', 40, 46, 14, 24], ['claw', 62, 34, 20, 18], ['skull', 66, 6, 34, 26]],
+  lizard: [['tail', 0, 40, 30, 10], ['spine', 25, 32, 48, 10], ['ribs', 32, 36, 34, 22], ['leg', 60, 48, 14, 22], ['skull', 70, 30, 26, 18]],
+  mammoth: [['tail', 2, 14, 22, 8], ['spine', 24, 12, 46, 10], ['ribs', 28, 18, 36, 30], ['leg2', 30, 44, 12, 26], ['leg', 60, 44, 12, 26], ['tusk', 74, 30, 24, 22], ['skull', 64, 8, 34, 28]]
+};
+function gem(c, w, h, a, b) { poly(c, [[w / 2, 0], [w - 1, h * .33], [w - 1, h * .6], [w / 2, h], [1, h * .6], [1, h * .33]], a); poly(c, [[w / 2, 0], [w * .75, h * .33], [w / 2, h * .45], [w * .25, h * .33]], b); poly(c, [[w / 2, h * .45], [w * .75, h * .33], [w - 1, h * .6], [w / 2, h]], 'rgba(0,0,0,.22)'); }
+var KINDS = {};
+function addKind(id, name, rar, w, h, draw, coins, gems) { KINDS[id] = { id: id, name: name, rar: rar, w: w, h: h, draw: draw, coins: coins, gems: gems || 0 }; }
+addKind('coin', 'Старая монета', 'common', 10, 10, function (c) { ell(c, 5, 5, 4.7, 4.7, '#c8921a'); ell(c, 5, 5, 3.5, 3.5, '#ffd94a'); ell(c, 5, 5, 1.3, 1.3, '#c8921a'); }, 10);
+addKind('shell', 'Ракушка', 'common', 12, 10, function (c) { ell(c, 6, 5.5, 5.6, 4.4, '#ecd0a8'); ell(c, 6, 5.5, 3.7, 2.8, '#d6a577'); ell(c, 6, 5.5, 1.6, 1.2, '#ecd0a8'); }, 12);
+addKind('pot', 'Глиняный кувшин', 'common', 12, 14, function (c) { poly(c, [[3, 1], [9, 1], [10, 3], [11, 8], [9, 13], [3, 13], [1, 8], [2, 3]], '#b5532e'); c.fillStyle = '#f0b46a'; c.fillRect(2, 5, 8, 2); c.fillStyle = '#8a3a1c'; c.fillRect(3, 0, 6, 2); }, 15);
+addKind('arrow', 'Наконечник', 'common', 10, 14, function (c) { poly(c, [[5, 0], [9, 9], [5, 13], [1, 9]], '#8e98a6'); poly(c, [[5, 2], [7, 8], [5, 11], [3, 8]], '#c4cedb'); }, 12);
+addKind('ammo', 'Аммонит', 'uncommon', 16, 16, function (c) { ell(c, 8, 8, 7.6, 7.6, '#8f5f36'); ell(c, 8, 8, 5.6, 5.6, '#b88553'); ell(c, 8, 8, 3.6, 3.6, '#8f5f36'); ell(c, 8, 8, 1.7, 1.7, '#d9a96f'); }, 36);
+addKind('amulet', 'Амулет', 'uncommon', 14, 16, function (c) { ell(c, 7, 5, 5, 4.6, '#d9a520'); c.globalCompositeOperation = 'destination-out'; ell(c, 7, 5, 2.8, 2.4, '#000'); c.globalCompositeOperation = 'source-over'; poly(c, [[7, 8], [11, 12], [7, 16], [3, 12]], '#2c9bf0'); poly(c, [[7, 9], [9, 12], [7, 14], [5, 12]], '#a6e4ff'); }, 46);
+addKind('ruby', 'Рубин', 'rare', 12, 12, function (c, w, h) { gem(c, w, h, '#d9264f', '#ff8aa2'); }, 60, 1);
+addKind('sapph', 'Сапфир', 'rare', 12, 12, function (c, w, h) { gem(c, w, h, '#2a62e0', '#8ab6ff'); }, 60, 1);
+addKind('emer', 'Изумруд', 'rare', 12, 12, function (c, w, h) { gem(c, w, h, '#1fa04a', '#86e8a4'); }, 60, 1);
+addKind('mask', 'Золотая маска', 'epic', 18, 20, function (c) { poly(c, [[2, 2], [16, 2], [17, 10], [12, 19], [6, 19], [1, 10]], '#f0c030'); poly(c, [[3, 3], [15, 3], [16, 6], [2, 6]], '#ffe27a'); ell(c, 6, 9, 2.2, 1.5, '#3a2a10'); ell(c, 12, 9, 2.2, 1.5, '#3a2a10'); poly(c, [[7, 14], [11, 14], [9, 17]], '#8a5a10'); ell(c, 9, 5, 1.6, 1.6, '#d9264f'); }, 250, 2);
+(function () {
+  Object.keys(SK).forEach(function (sk) {
+    SK[sk].parts.forEach(function (p) {
+      var id = sk + '.' + p, sz = PART_SZ[p];
+      addKind(id, PART_RU[p] + ' (' + SK[sk].name + ')', p === 'skull' ? 'rare' : 'uncommon', sz[0], sz[1], function (c, w, h) { drawPart(c, sk, p, w, h); }, p === 'skull' ? 45 : 22, 0);
+      KINDS[id].sk = sk; KINDS[id].part = p;
+    });
+  });
+  Object.keys(KINDS).forEach(function (id) {
+    var k = KINDS[id], cv = document.createElement('canvas'); cv.width = k.w; cv.height = k.h;
+    var c = cv.getContext('2d'); k.draw(c, k.w, k.h);
+    var d = c.getImageData(0, 0, k.w, k.h).data, m = [];
+    for (var y = 0; y < k.h; y++) for (var x = 0; x < k.w; x++) { var o = (y * k.w + x) * 4; if (d[o + 3] > 140) m.push({ dx: x, dy: y, col: (255 << 24 | d[o + 2] << 16 | d[o + 1] << 8 | d[o]) >>> 0 }); }
+    k.mask = m; k.canvas = cv;
+    // crisp version of the mask only (threshold) for flying sprite
+    var cv2 = document.createElement('canvas'); cv2.width = k.w; cv2.height = k.h; var c2 = cv2.getContext('2d');
+    var im = c2.createImageData(k.w, k.h); var u = new Uint32Array(im.data.buffer);
+    m.forEach(function (p) { u[p.dy * k.w + p.dx] = p.col; }); c2.putImageData(im, 0, 0); k.sprite = cv2;
+  });
+})();
+
+var BIOMES = {
+  ravine: { name: 'Овраг', skel: 'dino', table: { coin: 30, shell: 16, pot: 14, arrow: 12, ammo: 6, amulet: 4, ruby: 7, sapph: 3, bone: 24 } },
+  cut: { name: 'Каменный разрез', skel: 'dino', table: { coin: 14, pot: 10, arrow: 10, ammo: 10, amulet: 8, ruby: 4, sapph: 4, emer: 3, mask: 1.5, bone: 28 } },
+  desert: { name: 'Пустыня', skel: 'lizard', table: { coin: 14, pot: 14, amulet: 8, ruby: 5, emer: 6, mask: 2, shell: 6, bone: 32 } },
+  ice: { name: 'Ледник', skel: 'mammoth', table: { ammo: 12, coin: 8, amulet: 8, sapph: 8, ruby: 4, mask: 2.5, bone: 36 } }
+};
+var BIOME_ORDER = ['ravine', 'cut', 'desert', 'ice'];
+
+// ------------------------------------------------------------------ progression data
+var UPG = {
+  radius: { name: 'Радиус кисти', desc: 'Шире захват грунта', max: 6, cost: function (l) { return Math.round(25 * Math.pow(2.1, l)); } },
+  power: { name: 'Сила кисти', desc: 'Грунт крошится быстрее', max: 8, cost: function (l) { return Math.round(40 * Math.pow(2.1, l)); } },
+  sense: { name: 'Чутьё', desc: 'Находки проступают сквозь грунт', max: 3, costs: [120, 700, 3500] },
+  magnet: { name: 'Магнит крошек', desc: 'Золотые крупицы летят к вам', max: 4, costs: [150, 600, 2200, 7000] },
+  helpers: { name: 'Помощник-копатель', desc: 'Сам копает полосу участка', max: 3, costs: [300, 1500, 6000] },
+  hspeed: { name: 'Темп помощников', desc: 'Быстрее и сильнее', max: 5, cost: function (l) { return Math.round(200 * Math.pow(2.3, l)); }, req: 'helpers' },
+  camp: { name: 'Лагерь-витрина', desc: '+10% к монетам, лагерь растёт', max: 3, costs: [250, 1200, 5000] }
+};
+var UNL = {
+  cut: { name: 'Каменный разрез', desc: 'Глубже: камень, кости чаще', coins: 500, gems: 0 },
+  hammer: { name: 'Отбойник', desc: 'Держите кисть на месте — взрывная волна по камню', coins: 900, gems: 3 },
+  desert: { name: 'Пустыня', desc: 'Песок осыпается. Кости ящера', coins: 1200, gems: 2 },
+  ice: { name: 'Ледник', desc: 'Лёд тает цепочкой. Кости мамонта', coins: 6000, gems: 8 }
+};
+function upCost(id, l) { var u = UPG[id]; return u.costs ? u.costs[l] : u.cost(l); }
+function brushR() { return 4.5 + 0.8 * S.lv.radius; }
+function brushP() { return 120 * (1 + 0.3 * S.lv.power); }
+function campMult() { return 1 + 0.1 * S.lv.camp + 0.2 * skelDone(); }
+function depthMult() { return 1 + 0.08 * S.depth; }
+function skelHave(sk) { var n = 0; SK[sk].parts.forEach(function (p) { if (S.parts[sk + '.' + p]) n++; }); return n; }
+function skelDone() { var n = 0; Object.keys(SK).forEach(function (sk) { if (skelHave(sk) === SK[sk].parts.length) n++; }); return n; }
+
+// ------------------------------------------------------------------ state
+var S;
+function fresh() {
+  return { v: 1, coins: 0, gems: 0, lv: { radius: 0, power: 0, sense: 0, magnet: 0, helpers: 0, hspeed: 0, camp: 0 }, unl: { cut: 0, desert: 0, ice: 0, hammer: 0 }, biome: 'ravine', depth: 0, parts: {}, coll: {}, t: 0, ut: {}, stats: { finds: 0, cracked: 0, cells: 0, sites: 0, manualCoins: 0, autoCoins: 0 }, set: { snd: 1, vib: 1 }, last: 0, seenHint: 0 };
+}
+function load() {
+  var s = fresh();
+  if (PREVIEW) return s;
+  try {
+    var raw = localStorage.getItem(PFX + 'save');
+    if (raw) { var o = JSON.parse(raw); ['coins', 'gems', 'biome', 'depth', 'parts', 'coll', 't', 'ut', 'last', 'seenHint'].forEach(function (k) { if (o[k] != null) s[k] = o[k]; });['lv', 'unl', 'stats', 'set'].forEach(function (k) { if (o[k]) for (var j in o[k]) s[k][j] = o[k][j]; }); }
+  } catch (e) {}
+  return s;
+}
+function save() {
+  if (SIM || PREVIEW) return;
+  try { S.last = Date.now(); localStorage.setItem(PFX + 'save', JSON.stringify(S)); } catch (e) {}
+}
+
+// ------------------------------------------------------------------ grid
+var ty = new Uint8Array(N), hp = new Float32Array(N), vr = new Uint8Array(N), fid = new Int16Array(N), fcov = new Uint8Array(N);
+var F = [];
+var sandActive = 0, meltQ = [], melting = new Uint8Array(N);
+var siteSeed = 1, siteDone = 0, siteFade = 0, siteBonusGiven = false;
+
+function pickKind(biome, rng) {
+  var tb = BIOMES[biome].table, tot = 0, k;
+  for (k in tb) tot += tb[k];
+  var r = rng() * tot;
+  for (k in tb) { r -= tb[k]; if (r <= 0) break; }
+  if (k !== 'bone') return KINDS[k];
+  var sk = BIOMES[biome].skel, parts = SK[sk].parts, ws = [], t2 = 0;
+  parts.forEach(function (p) { var w = S.parts[sk + '.' + p] ? 0.5 : 3; ws.push(w); t2 += w; });
+  var r2 = rng() * t2, i = 0;
+  for (; i < parts.length; i++) { r2 -= ws[i]; if (r2 <= 0) break; }
+  return KINDS[sk + '.' + parts[Math.min(i, parts.length - 1)]];
+}
+function newSite(biome) {
+  if (biome) S.biome = biome;
+  biome = S.biome;
+  siteSeed = (Math.random() * 1e9) | 0;
+  var rng = mulberry(siteSeed), n1 = mkNoise(rng, 14), n2 = mkNoise(rng, 9), n3 = mkNoise(rng, 20), x, y, i;
+  F = []; meltQ = []; melting.fill(0); sandActive = 0; siteDone = 0; siteBonusGiven = false; siteFade = 1;
+  fid.fill(-1);
+  var dep = Math.min(S.depth, 10) * 0.012;
+  for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+    i = y * W + x; var t = SOIL, a = n1(x, y), b = n2(x, y), c = n3(x, y);
+    if (biome === 'ravine') { if (a > 0.62 - dep - y / H * .08) t = CLAY; }
+    else if (biome === 'cut') { if (y < H * .22) t = a > .7 ? CLAY : SOIL; else { t = CLAY; if (c > 0.56 - dep) t = STONE; else if (b > .75) t = SOIL; } }
+    else if (biome === 'desert') { t = SAND; if (a > 0.76 - dep) t = CLAY; if (y > H * .6 && c > .66) t = STONE; }
+    else if (biome === 'ice') { t = ICE; if (a > .72) t = STONE; else if (b > .8) t = SOIL; }
+    ty[i] = t; hp[i] = HPMAX[t] * (0.85 + rng() * 0.3); vr[i] = (rng() * 255) | 0; fcov[i] = t;
+  }
+  // finds
+  var nF = 7 + Math.min(3, (S.depth / 3) | 0), tries = 0;
+  while (F.length < nF && tries++ < 400) {
+    var k = pickKind(biome, rng), fx = 5 + ((rng() * (W - k.w - 10)) | 0), fy = 8 + ((rng() * (H - k.h - 16)) | 0), ok = true;
+    for (var j = 0; j < F.length; j++) { var o = F[j]; if (fx < o.x + o.w + 8 && fx + k.w + 8 > o.x && fy < o.y + o.h + 8 && fy + k.h + 8 > o.y) { ok = false; break; } }
+    if (!ok) continue;
+    var f = { id: F.length, k: k, x: fx, y: fy, w: k.w, h: k.h, pix: [], ring: null, got: false, cracked: false, dwell: 0 };
+    F.push(f);
+    if (biome === 'desert') { // clay pocket around the find so sand does not refill it
+      var cx = fx + k.w / 2, cy = fy + k.h / 2, rx = k.w / 2 + 5, ry = k.h / 2 + 5;
+      for (y = Math.floor(cy - ry); y <= cy + ry; y++) for (x = Math.floor(cx - rx); x <= cx + rx; x++) {
+        if (x < 0 || y < 0 || x >= W || y >= H) continue; var dx = (x - cx) / rx, dy = (y - cy) / ry;
+        if (dx * dx + dy * dy <= 1) { i = y * W + x; if (ty[i] === SAND) { ty[i] = CLAY; fcov[i] = CLAY; hp[i] = HPMAX[CLAY]; } }
+      }
+    }
+    k.mask.forEach(function (p) { var ii = (fy + p.dy) * W + fx + p.dx; f.pix.push(ii); fid[ii] = f.id; });
+  }
+  F.forEach(function (f) { f.pix.forEach(function (ii) { fcov[ii] = ty[ii] === FIND ? fcov[ii] : ty[ii]; ty[ii] = FIND; hp[ii] = 1e9; }); });
+  F.forEach(function (f) {
+    var seen = {}, ring = [];
+    f.pix.forEach(function (ii) {
+      var px = ii % W, py = (ii / W) | 0;
+      for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) {
+        if (Math.abs(dx) + Math.abs(dy) > 2) continue; var xx = px + dx, yy = py + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+        var jj = yy * W + xx; if (fid[jj] >= 0 || seen[jj]) continue; seen[jj] = 1; ring.push(jj);
+        if (ty[jj] === STONE) { ty[jj] = CLAY; hp[jj] = HPMAX[CLAY]; fcov[jj] = CLAY; }
+      }
+    });
+    f.ring = new Int32Array(ring);
+  });
+  if (!SIM) { parts.length = 0; dust.length = 0; fly.length = 0; texts.length = 0; }
+  updateBar();
+}
+function updateBar() {
+  if (SIM) return;
+  var got = 0; F.forEach(function (f) { if (f.got) got++; });
+  el.barFill.style.width = (F.length ? got / F.length * 100 : 0) + '%';
+  el.siteLine.textContent = BIOMES[S.biome].name + ' · раскоп №' + (S.depth + 1) + ' · находок ' + got + '/' + F.length;
+}
+
+// ------------------------------------------------------------------ particles / fx
+var MAXP = 900, parts = [], dust = [], fly = [], texts = [], rings = [], shake = 0, flash = 0, banner = null;
+var PAL = [];
+(function () { for (var t = 0; t <= 5; t++) { PAL[t] = []; for (var v = 0; v < 6; v++) { var c = COL[t], f = 0.75 + v * 0.1; PAL[t].push('rgb(' + Math.min(255, c[0] * f | 0) + ',' + Math.min(255, c[1] * f | 0) + ',' + Math.min(255, c[2] * f | 0) + ')'); } } })();
+function spawnCrumbs(i, tp, power) {
+  if (SIM) return;
+  var x = i % W, y = (i / W) | 0, n = tp === SAND ? 1 : (rnd() < 0.55 ? 2 : 1), room = MAXP - parts.length;
+  if (room <= 0) return; if (n > room) n = room;
+  for (var k = 0; k < n; k++) {
+    var ice = tp === ICE;
+    parts.push({ x: x * CELL + 1.5, y: GY + y * CELL + 1.5, vx: (rnd() - .5) * (tp === SAND ? 40 : 90), vy: tp === SAND ? -10 - rnd() * 20 : -30 - rnd() * 90, l: 0.5 + rnd() * 0.6, m: 1, t: tp, v: (rnd() * 6) | 0, s: ice ? 2 : (1.5 + rnd() * 1.8), kind: ice ? 1 : 0 });
+    parts[parts.length - 1].m = parts[parts.length - 1].l;
+  }
+  if (dust.length < 70 && rnd() < 0.12) { var c = COL[tp]; dust.push({ x: x * CELL, y: GY + y * CELL, r: 3, vr: 14 + rnd() * 10, a: .22, c: 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',', vy: -10 - rnd() * 16 }); }
+}
+function spawnFleck(i) {
+  if (SIM) return;
+  var x = i % W, y = (i / W) | 0;
+  parts.push({ x: x * CELL, y: GY + y * CELL, vx: (rnd() - .5) * 60, vy: -80 - rnd() * 60, l: 1.6, m: 1.6, t: 0, v: 0, s: 3, kind: 2 });
+}
+function floatText(x, y, txt, col, size) { if (SIM) return; texts.push({ x: x, y: y, t: txt, c: col || '#fff', l: 1.1, m: 1.1, s: size || 14 }); }
+var toastT = 0;
+function toast(msg, dur) { if (SIM) return; el.toast.textContent = msg; el.toast.style.opacity = 1; toastT = dur || 2.4; }
+
+// ------------------------------------------------------------------ audio / haptics
+var AC = null, noiseGain = null, noiseFilt = null, master = null;
+function audioInit() {
+  if (AC || SIM) return;
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    master = AC.createGain(); master.gain.value = 0.5; master.connect(AC.destination);
+    var len = AC.sampleRate * 2, buf = AC.createBuffer(1, len, AC.sampleRate), d = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    var src = AC.createBufferSource(); src.buffer = buf; src.loop = true;
+    noiseFilt = AC.createBiquadFilter(); noiseFilt.type = 'bandpass'; noiseFilt.frequency.value = 700; noiseFilt.Q.value = 0.8;
+    noiseGain = AC.createGain(); noiseGain.gain.value = 0;
+    src.connect(noiseFilt); noiseFilt.connect(noiseGain); noiseGain.connect(master); src.start();
+  } catch (e) { AC = null; }
+}
+var FREQ = [700, 600, 800, 1900, 3200, 2600];
+function brushSnd(level, tp) {
+  if (!AC || !S.set.snd) { if (noiseGain) noiseGain.gain.setTargetAtTime(0, AC.currentTime, 0.05); return; }
+  noiseGain.gain.setTargetAtTime(Math.min(0.28, level * 0.3), AC.currentTime, 0.04);
+  noiseFilt.frequency.setTargetAtTime(FREQ[tp] || 700, AC.currentTime, 0.05);
+}
+function tone(f0, f1, dur, type, vol, delay) {
+  if (!AC || !S.set.snd) return;
+  var t = AC.currentTime + (delay || 0), o = AC.createOscillator(), g = AC.createGain();
+  o.type = type || 'sine'; o.frequency.setValueAtTime(f0, t); if (f1) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(vol || 0.15, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.02);
+}
+function noiseBurst(dur, freq, vol) {
+  if (!AC || !S.set.snd) return;
+  var t = AC.currentTime, len = Math.floor(AC.sampleRate * dur), buf = AC.createBuffer(1, len, AC.sampleRate), d = buf.getChannelData(0);
+  for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  var s = AC.createBufferSource(); s.buffer = buf; var f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq; var g = AC.createGain(); g.gain.value = vol || 0.3;
+  s.connect(f); f.connect(g); g.connect(master); s.start(t);
+}
+function sfx(name, extra) {
+  if (SIM) return;
+  if (name === 'collect') { var base = 520 * (extra === 'epic' ? 1.3 : extra === 'rare' ? 1.15 : 1); tone(base, base * 1.5, .18, 'triangle', .2); tone(base * 1.25, base * 1.9, .2, 'triangle', .16, .08); tone(base * 1.5, base * 2.4, .3, 'sine', .16, .16); }
+  else if (name === 'crack') { noiseBurst(.25, 900, .5); tone(180, 60, .25, 'sawtooth', .18); }
+  else if (name === 'buy') { tone(400, 800, .12, 'square', .1); tone(600, 1200, .16, 'square', .09, .08); }
+  else if (name === 'unlock') { [440, 554, 659, 880].forEach(function (f, i) { tone(f, f * 1.01, .35, 'triangle', .18, i * .1); }); }
+  else if (name === 'thump') { tone(120, 40, .35, 'sine', .5); noiseBurst(.3, 700, .5); }
+  else if (name === 'coin') { tone(1200, 1800, .08, 'square', .05); }
+  else if (name === 'skel') { [262, 330, 392, 523, 659, 784].forEach(function (f, i) { tone(f, f, .5, 'triangle', .16, i * .09); }); tone(90, 50, .8, 'sawtooth', .22, .5); }
+}
+function buzz(ms) { if (SIM || !S.set.vib) return; try { if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(ms); } catch (e) {} }
+
+// ------------------------------------------------------------------ analytics aggregation
+var agg = { dig: 0, t5: 0, t10: 0, gain: {}, firstDone: false };
+function gain(res, amt, via) {
+  if (res === 'coins') { S.coins += amt; if (via === 'auto') S.stats.autoCoins += amt; else S.stats.manualCoins += amt; }
+  else if (res === 'gems') S.gems += amt; else if (res === 'bones') { }
+  var key = res + '|' + via; agg.gain[key] = (agg.gain[key] || 0) + amt;
+}
+function flushAgg(force) {
+  if (SIM) return;
+  if (agg.dig > 0 && (force || agg.t5 >= 5)) { track('action', { kind: 'dig', count: agg.dig }); agg.dig = 0; agg.t5 = 0; }
+  if (force || agg.t10 >= 10) {
+    for (var k in agg.gain) { var p = k.split('|'); if (agg.gain[k] > 0) track('resource_gain', { res: p[0], amount: Math.round(agg.gain[k] * 10) / 10, via: p[1] }); }
+    agg.gain = {}; agg.t10 = 0;
+  }
+}
+function unlockEv(what, id) {
+  if (S.ut[id] != null) return;
+  S.ut[id] = Math.round(S.t);
+  track('unlock', { what: what, uid: id, msFromStart: Date.now() - T0 }); // 'id' is reserved by analytics.js (event id), so the unlock id goes to 'uid'
+}
+
+// ------------------------------------------------------------------ core actions
+var P = { down: false, vis: false, bx: 60, by: 40, type: 'mouse', still: 0, moved: 0, lx: 0, ly: 0, charge: 0 };
+var curVia = 'manual', digLevel = 0, digType = 1, hammerCharge = 0, curFindDwell = null, exposeT = 0;
+var helpers = [];
+
+function destroyCell(i) {
+  var tp = ty[i], x = i % W, y = (i / W) | 0;
+  ty[i] = AIR; S.stats.cells++; if (curVia === 'manual') agg.dig++;
+  spawnCrumbs(i, tp);
+  if (tp === SAND || S.biome === 'desert') sandActive = 40;
+  if (S.lv.magnet > 0 && rnd() < 0.0025 * S.lv.magnet) {
+    var v = Math.max(1, Math.round(campMult() * depthMult()));
+    gain('coins', v, curVia); spawnFleck(i); floatTextSoft(x, y, '+' + v);
+  }
+  if (tp === ICE) {
+    var nb = [i - 1, i + 1, i - W, i + W];
+    for (var k = 0; k < 4; k++) { var j = nb[k]; if (j < 0 || j >= N) continue; if (k < 2 && ((k === 0 && x === 0) || (k === 1 && x === W - 1))) continue; if (ty[j] === ICE) { hp[j] -= 11; if (hp[j] <= 0 && !melting[j]) { melting[j] = 1; meltQ.push([j, 0.07 + rnd() * 0.14]); } } }
+  }
+}
+var softT = 0;
+function floatTextSoft(x, y, t) { if (SIM) return; if (texts.length < 14) floatText(x * CELL, GY + y * CELL - 6, t, '#ffe27a', 11); }
+function dig(cx, cy, r, power, dt) {
+  var x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(W - 1, Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(H - 1, Math.ceil(cy + r)), r2 = r * r, destroyed = 0, x, y, tpDom = 0;
+  for (y = y0; y <= y1; y++) for (x = x0; x <= x1; x++) {
+    var i = y * W + x, tp = ty[i]; if (tp === AIR || tp === FIND) continue;
+    var dx = x + .5 - cx, dy = y + .5 - cy, d2 = dx * dx + dy * dy; if (d2 > r2) continue;
+    hp[i] -= power * dt * (1 - 0.55 * d2 / r2); tpDom = tp;
+    if (hp[i] <= 0) { destroyCell(i); destroyed++; }
+  }
+  return destroyed + (tpDom ? 0.001 * tpDom : 0);
+}
+function crackFind(f, why) {
+  if (f.cracked || f.got) return;
+  f.cracked = true; S.stats.cracked++;
+  if (!SIM) { floatText((f.x + f.w / 2) * CELL, GY + f.y * CELL - 4, 'Трещина! −50%', '#ff6a5a', 15); shake = Math.max(shake, 5); sfx('crack'); buzz(45); flash = Math.max(flash, .15); for (var k = 0; k < 14; k++) parts.push({ x: (f.x + f.w / 2) * CELL, y: GY + (f.y + f.h / 2) * CELL, vx: (rnd() - .5) * 140, vy: -40 - rnd() * 100, l: .6, m: .6, t: 0, v: 5, s: 2, kind: 3 }); }
+}
+function shockwave(bx, by) {
+  var R = 13, x0 = Math.max(0, Math.floor(bx - R)), x1 = Math.min(W - 1, Math.ceil(bx + R)), y0 = Math.max(0, Math.floor(by - R)), y1 = Math.min(H - 1, Math.ceil(by + R)), n = 0;
+  for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
+    var i = y * W + x, tp = ty[i]; if (tp === AIR || tp === FIND) continue;
+    var d = Math.sqrt((x - bx) * (x - bx) + (y - by) * (y - by)); if (d > R) continue;
+    hp[i] -= 95 * (1 - d / R * .7); if (hp[i] <= 0) { destroyCell(i); n++; }
+  }
+  F.forEach(function (f) { if (f.got) return; for (var k = 0; k < f.pix.length; k += 3) { var px = f.pix[k] % W, py = (f.pix[k] / W) | 0; if ((px - bx) * (px - bx) + (py - by) * (py - by) < 36) { crackFind(f, 'shock'); break; } } });
+  if (!SIM) { rings.push({ x: bx * CELL, y: GY + by * CELL, r: 4, l: .45, m: .45 }); shake = Math.max(shake, 7); flash = Math.max(flash, .2); sfx('thump'); buzz(35); }
+  return n;
+}
+function checkFinds(via) {
+  for (var j = 0; j < F.length; j++) {
+    var f = F[j]; if (f.got) continue;
+    var e = 0, rg = f.ring, L = rg.length;
+    for (var k = 0; k < L; k++) if (ty[rg[k]] === AIR) e++;
+    f.expo = e / L;
+    if (f.expo >= 0.9) collectFind(f, via);
+  }
+}
+function collectFind(f, via) {
+  f.got = true; var k = f.k;
+  f.pix.forEach(function (ii) { ty[ii] = AIR; fid[ii] = -1; });
+  var mult = campMult() * depthMult() * (f.cracked ? 0.5 : 1);
+  var coins = Math.round(k.coins * mult), gems = k.gems ? (f.cracked ? Math.floor(k.gems * .5) : k.gems) : 0;
+  gain('coins', coins, via); if (gems) gain('gems', gems, via);
+  var firstTime = false;
+  if (k.sk) { var pid = k.id; if (!S.parts[pid]) { firstTime = true; } S.parts[pid] = (S.parts[pid] || 0) + 1; }
+  var ce = S.coll[k.id]; if (!ce) { S.coll[k.id] = { n: 0, c: 0 }; ce = S.coll[k.id]; } ce.n++; if (f.cracked) ce.c++;
+  S.stats.finds++;
+  track('collect', { item: k.id, rarity: k.rar, cracked: f.cracked, via: via });
+  if (!SIM) {
+    var cx = (f.x + f.w / 2) * CELL, cy = GY + (f.y + f.h / 2) * CELL;
+    fly.push({ k: k, x: cx, y: cy, t: 0, f: f, coins: coins, gems: gems, bone: !!k.sk, tgt: gems ? 'gems' : (k.sk ? 'bones' : 'coins') });
+    flash = Math.max(flash, k.rar === 'epic' ? .45 : k.rar === 'rare' ? .3 : .15); shake = Math.max(shake, k.rar === 'common' ? 2 : 4);
+    sfx('collect', k.rar); buzz(k.rar === 'common' ? 12 : 25);
+    banner = { t: 0, text: k.name + (f.cracked ? ' (трещина)' : ''), sub: RAR_RU[k.rar] + (firstTime ? ' · новая часть!' : ''), c: RAR_COL[k.rar] };
+    for (var n = 0; n < 16; n++) { var a = rnd() * 6.28, sp = 60 + rnd() * 120; parts.push({ x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40, l: .7, m: .7, t: 0, v: 0, s: 2.5, kind: 4, col: RAR_COL[k.rar] }); }
+    uiDirty = true;
+  }
+  // skeleton completion
+  if (k.sk && skelHave(k.sk) === SK[k.sk].parts.length && !S.ut['skel_' + k.sk]) {
+    unlockEv('item', 'skel_' + k.sk);
+    if (!SIM) { sfx('skel'); toast('Скелет собран: ' + SK[k.sk].name + '! +20% к монетам', 4); buzz(80); flash = .5; }
+  }
+  updateBar();
+  var all = true; F.forEach(function (g) { if (!g.got) all = false; });
+  if (all && !siteBonusGiven) { siteBonusGiven = true; siteDone = 2.2; var b = Math.round(15 * depthMult() * campMult()); gain('coins', b, via); S.stats.sites++; if (!SIM) { toast('Раскоп расчищен! +' + b + ' монет', 2.2); } }
+}
+function buyUpgrade(id) {
+  var u = UPG[id], l = S.lv[id];
+  if (l >= u.max) return false; if (u.req && !S.lv[u.req]) return false;
+  var c = upCost(id, l); if (S.coins < c) return false;
+  S.coins -= c; S.lv[id] = l + 1;
+  track('upgrade_buy', { upgrade: id, level: l + 1, cost: c, res: 'coins' });
+  if (id === 'radius' || id === 'power' || id === 'sense' || id === 'magnet') track('level_up', { what: 'brush', level: S.lv.radius + S.lv.power + S.lv.sense + S.lv.magnet });
+  if (id === 'helpers') { track('level_up', { what: 'helpers', level: l + 1 }); unlockEv('feature', 'helper'); syncHelpers(); }
+  if (id === 'sense' && l === 0) unlockEv('feature', 'sense');
+  if (id === 'camp') track('level_up', { what: 'camp', level: l + 1 });
+  if (!SIM) { sfx('buy'); buzz(15); uiDirty = true; save(); }
+  return true;
+}
+function buyUnlock(id) {
+  var u = UNL[id]; if (S.unl[id]) return false;
+  if (S.coins < u.coins || S.gems < u.gems) return false;
+  S.coins -= u.coins; S.gems -= u.gems; S.unl[id] = 1;
+  track('upgrade_buy', { upgrade: 'unlock_' + id, level: 1, cost: u.coins, res: u.gems ? 'coins+gems' : 'coins' });
+  unlockEv(id === 'hammer' ? 'feature' : 'area', id);
+  if (!SIM) { sfx('unlock'); buzz(40); toast('Открыто: ' + u.name, 3); flash = .35; uiDirty = true; save(); }
+  return true;
+}
+function switchBiome(b) { if (b !== 'ravine' && !S.unl[b]) return; if (S.biome === b) return; newSite(b); if (!SIM) { uiDirty = true; save(); } }
+
+// helpers (auto diggers)
+function syncHelpers() {
+  while (helpers.length < S.lv.helpers) helpers.push({ x: 20 + helpers.length * 30, y: 3, tx: 0, ty: 0, tt: 0, sw: 0 });
+  helpers.length = S.lv.helpers;
+}
+function helperUpdate(h, idx, dt) {
+  var n = S.lv.helpers, lw = W / n, x0 = Math.floor(idx * lw), x1 = Math.floor((idx + 1) * lw) - 1;
+  h.tt -= dt;
+  if (h.tt <= 0) {
+    h.tt = 0.3; var best = -1, bd = 1e9, rowsSeen = 0;
+    for (var y = 0; y < H; y++) {
+      var found = false;
+      for (var x = x0; x <= x1; x += 2) { var i = y * W + x, tp = ty[i]; if (tp === AIR || tp === FIND) continue; found = true; var d = Math.abs(x - h.x) + Math.abs(y - h.y) * 1.5; if (d < bd) { bd = d; best = i; } }
+      if (found && ++rowsSeen >= 5) break;
+    }
+    if (best >= 0) { h.tx = best % W; h.ty = (best / W) | 0; h.has = true; } else h.has = false;
+  }
+  if (!h.has) return;
+  var sp = 20 * (1 + 0.25 * S.lv.hspeed), dx = h.tx - h.x, dy = h.ty - h.y, d = Math.sqrt(dx * dx + dy * dy);
+  var cx = Math.floor(h.x), cy = Math.floor(h.y), center = (cx >= 0 && cx < W && cy >= 0 && cy < H) ? ty[cy * W + cx] : 0;
+  var slow = (center !== AIR && center !== FIND) ? 0.35 : 1;
+  if (d > 0.5) { var st = Math.min(d, sp * slow * dt); h.x += dx / d * st; h.y += dy / d * st; }
+  h.sw += dt * 10;
+  var pv = curVia; curVia = 'auto';
+  dig(h.x, h.y, 3.6 + 0.35 * S.lv.hspeed, 60 * (1 + 0.3 * S.lv.hspeed), dt);
+  curVia = pv;
+}
+
+// ------------------------------------------------------------------ update
+var paused = false, uiDirty = true, frame = 0, sessSec = 0, promptShown = false, offlineMsg = null;
+var sandPhase = 0;
+function sandStep() {
+  var moved = 0, dir0 = (sandPhase++ & 1) ? 1 : -1;
+  for (var y = H - 2; y >= 0; y--) {
+    for (var xi = 0; xi < W; xi++) {
+      var x = dir0 > 0 ? xi : W - 1 - xi, i = y * W + x;
+      if (ty[i] !== SAND) continue;
+      var b = i + W, j = -1;
+      if (ty[b] === AIR) j = b;
+      else {
+        var d1 = (xi & 1) ? 1 : -1, d2 = -d1;
+        if (x + d1 >= 0 && x + d1 < W && ty[i + d1] === AIR && ty[b + d1] === AIR) j = b + d1;
+        else if (x + d2 >= 0 && x + d2 < W && ty[i + d2] === AIR && ty[b + d2] === AIR) j = b + d2;
+      }
+      if (j >= 0) { ty[j] = SAND; hp[j] = hp[i]; vr[j] = vr[i]; fcov[j] = SAND; ty[i] = AIR; moved++; }
+    }
+  }
+  sandActive = moved > 0 ? 40 : sandActive - 1;
+}
+function update(dt) {
+  frame++;
+  if (paused && !SIM) return;
+  S.t += dt;
+  var digDone = 0, dtype = 0;
+  curVia = 'manual';
+  if (P.down) {
+    var dx = P.bx - P.lx, dy = P.by - P.ly, mv = Math.sqrt(dx * dx + dy * dy); P.lx = P.bx; P.ly = P.by;
+    P.moved = P.moved * 0.9 + mv; P.still = (P.moved < 0.9) ? P.still + dt : 0;
+    var r = brushR(), res = dig(P.bx, P.by, r, brushP(), dt);
+    digDone = Math.floor(res); dtype = Math.round((res - digDone) * 1000);
+    // stroke damage: fast swipes also scrape along the swept path (soil in one pass, harder rock needs rubbing)
+    if (mv > 0.5) {
+      var ns = Math.min(80, Math.ceil(mv)), sdt = 0.08 / (2 * r);
+      for (var si = 0; si < ns; si++) { var fr = si / ns, sres = dig(P.bx - dx * (1 - fr), P.by - dy * (1 - fr), r, brushP(), sdt); digDone += Math.floor(sres); }
+    }
+    // press on find (overdig)
+    var cf = null, cxi = Math.round(P.bx), cyi = Math.round(P.by);
+    for (var oy = -1; oy <= 1 && !cf; oy++) for (var ox = -1; ox <= 1; ox++) { var xx = cxi + ox, yy = cyi + oy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue; var q = fid[yy * W + xx]; if (q >= 0 && ty[yy * W + xx] === FIND) { cf = F[q]; break; } }
+    F.forEach(function (f) { if (f === cf) f.dwell += dt; else f.dwell = Math.max(0, f.dwell - dt * 1.5); });
+    if (cf && cf.dwell > 1.0) crackFind(cf, 'dwell');
+    // jackhammer
+    if (S.unl.hammer) {
+      if (P.still > 0.25) { hammerCharge += dt; if (hammerCharge >= 0.55) { shockwave(P.bx, P.by); hammerCharge = -0.5; } }
+      else hammerCharge = Math.min(0, hammerCharge) < 0 ? Math.min(0, hammerCharge + dt) : 0;
+    }
+    digLevel = digLevel * 0.8 + Math.min(1, digDone / 6) * 0.2;
+  } else { digLevel *= 0.8; hammerCharge = 0; P.moved = 0; F.forEach(function (f) { f.dwell = Math.max(0, f.dwell - dt * 1.5); }); }
+  if (digDone > 0) digType = dtype || digType;
+  for (var h = 0; h < helpers.length; h++) helperUpdate(helpers[h], h, dt);
+  if (sandActive > 0 && !SIM || sandActive > 0 && SIM) sandStep();
+  if (meltQ.length) { for (var m = meltQ.length - 1; m >= 0; m--) { var e = meltQ[m]; e[1] -= dt; if (e[1] <= 0) { meltQ.splice(m, 1); melting[e[0]] = 0; if (ty[e[0]] === ICE) { curVia = 'manual'; destroyCell(e[0]); } } } }
+  exposeT -= dt;
+  if (exposeT <= 0) { exposeT = 0.08; checkFinds(helpers.length && !P.down ? 'auto' : (P.down ? 'manual' : 'auto')); }
+  if (siteDone > 0) { siteDone -= dt; if (siteDone <= 0) { S.depth++; newSite(); if (!SIM) { uiDirty = true; save(); } } }
+  // time-based aggregation
+  agg.t5 += dt; agg.t10 += dt;
+  if (!SIM) {
+    if (agg.t5 >= 5 || agg.t10 >= 10) flushAgg(false);
+    sessSec += dt;
+    if (!promptShown && sessSec >= 600 && SRC !== 'preview') showContinue();
+    if (digLevel > 0.02) brushSnd(digLevel, digType); else brushSnd(0, digType);
+  }
+}
+
+// ------------------------------------------------------------------ bot (autoplay / simulation)
+var bot = null, BOT_PRIO = [['up', 'radius'], ['up', 'power'], ['up', 'magnet'], ['up', 'radius'], ['up', 'power'], ['up', 'helpers'], ['un', 'cut'], ['up', 'sense'], ['up', 'camp'], ['un', 'desert'], ['up', 'power'], ['un', 'hammer'], ['up', 'radius'], ['up', 'hspeed'], ['up', 'magnet'], ['up', 'power'], ['up', 'camp'], ['up', 'helpers'], ['up', 'hspeed'], ['un', 'ice'], ['up', 'radius'], ['up', 'power'], ['up', 'sense'], ['up', 'magnet'], ['up', 'hspeed'], ['up', 'helpers'], ['up', 'radius'], ['up', 'power'], ['up', 'camp'], ['up', 'sense'], ['up', 'hspeed'], ['up', 'magnet'], ['up', 'radius'], ['up', 'power'], ['up', 'hspeed']];
+function botInit(o) { o = o || {}; bot = { v: o.speed || 55, sloppy: o.sloppy == null ? 0.08 : o.sloppy, focusId: -1, focusSite: 0, buyT: 3, thinkT: 0, tx: 40, ty: 20, hold: 0, press: 0, shown: 0, prioIdx: 0, active: o.active == null ? 0.8 : o.active, pauseT: 0 }; P.bx = 40; P.by = 10; P.lx = 40; P.ly = 10; }
+function botBuy() {
+  // spend in priority order of unlock/upgrade; save for the first not-yet-bought item unless it needs gems we lack
+  for (var p = 0; p < BOT_PRIO.length; p++) {
+    var it = BOT_PRIO[p], kind = it[0], id = it[1], done = false, cost = 0, needG = 0;
+    if (kind === 'up') {
+      var cnt = 0; for (var q = 0; q <= p; q++) if (BOT_PRIO[q][0] === 'up' && BOT_PRIO[q][1] === id) cnt++;
+      if (S.lv[id] >= cnt) continue; // already satisfied this slot
+      if (S.lv[id] >= UPG[id].max) continue;
+      if (UPG[id].req && !S.lv[UPG[id].req]) continue;
+      cost = upCost(id, S.lv[id]);
+      if (S.coins >= cost) { buyUpgrade(id); return true; }
+      return false;
+    } else {
+      if (S.unl[id]) continue; var u = UNL[id];
+      if (S.gems < u.gems) continue; // wait for gems, do not block
+      if (S.coins >= u.coins) { buyUnlock(id); return true; }
+      return false;
+    }
+  }
+  return false;
+}
+function botPickBiome() {
+  var best = S.biome, bs = 2;
+  BIOME_ORDER.forEach(function (b) {
+    if (b !== 'ravine' && !S.unl[b]) return;
+    var sk = BIOMES[b].skel, fr = skelHave(sk) / SK[sk].parts.length;
+    if (fr >= 1) fr = 1.5; if (b === 'cut') fr += 0.01; // prefer other biomes for variety
+    if (fr < bs) { bs = fr; best = b; }
+  });
+  return best;
+}
+function botStep(dt) {
+  var B = bot;
+  B.buyT -= dt; if (B.buyT <= 0) { B.buyT = 4; var guard = 0; while (botBuy() && guard++ < 6); if (S.biome !== botPickBiome() && siteDone <= 0 && B.tgtFresh) { } }
+  if (siteDone > 0) { P.down = false; return; }
+  // biome choice at the start of a fresh site only
+  if (B.lastSite !== siteSeed) { B.lastSite = siteSeed; var nb = botPickBiome(); if (nb !== S.biome) { switchBiome(nb); B.lastSite = siteSeed; } }
+  if (B.pauseT > 0) { B.pauseT -= dt; P.down = false; return; }
+  if (rnd() < dt * 0.04 * (1 - B.active)) B.pauseT = 1.5 + rnd() * 3; // human attention gaps
+  P.down = true;
+  B.thinkT -= dt;
+  if (B.press > 0) { B.press -= dt; return; }
+  if (B.thinkT <= 0) {
+    B.thinkT = 0.2;
+    // focus on exposed finds first
+    var best = -1, bd = 1e9, focus = null, f, k, i;
+    for (var j = 0; j < F.length; j++) {
+      f = F[j]; if (f.got) continue;
+      var vis = f.expo > 0.04 || (S.lv.sense > 0);
+      if (!vis) continue; var dd = Math.abs(f.x - P.bx) + Math.abs(f.y - P.by); if (dd < bd) { bd = dd; focus = f; }
+    }
+    bd = 1e9;
+    if (focus) {
+      if ((B.focusId !== focus.id || B.focusSite !== siteSeed) && (B.focusId = focus.id, B.focusSite = siteSeed, rnd() < B.sloppy) && focus.expo > 0.3) { B.tx = focus.x + focus.w / 2; B.ty = focus.y + focus.h / 2; B.press = 1.25; return; }
+      for (k = 0; k < focus.ring.length; k++) { i = focus.ring[k]; if (ty[i] === AIR || ty[i] === FIND) continue; var d = Math.abs(i % W - P.bx) + Math.abs(((i / W) | 0) - P.by); if (d < bd) { bd = d; best = i; } }
+    }
+    if (best < 0) {
+      for (var y = 0; y < H; y += 2) for (var x = 0; x < W; x += 2) { i = y * W + x; if (ty[i] === AIR || ty[i] === FIND) continue; var d2 = Math.abs(x - P.bx) + Math.abs(y - P.by) + y * 0.25; if (d2 < bd) { bd = d2; best = i; } }
+    }
+    if (best >= 0) { B.tx = best % W; B.ty = ((best / W) | 0); }
+  }
+  var dx = B.tx - P.bx, dy = B.ty - P.by, dist = Math.sqrt(dx * dx + dy * dy), cxi = Math.round(P.bx), cyi = Math.round(P.by);
+  var center = (cxi >= 0 && cxi < W && cyi >= 0 && cyi < H) ? ty[cyi * W + cxi] : 0;
+  var sp = B.v * ((center !== AIR && center !== FIND) ? 0.45 : 1);
+  if (S.unl.hammer && center === STONE) sp = 0; // hold still to charge the jackhammer
+  if (dist > 0.4 && sp > 0) { var st = Math.min(dist, sp * dt); P.bx += dx / dist * st; P.by += dy / dist * st; }
+}
+
+// ------------------------------------------------------------------ simulation
+function runSim(minutes, o) {
+  o = o || {};
+  var snap = JSON.stringify(S), wasSim = SIM, wasBot = bot, wasDown = P.down, wasHelpers = helpers;
+  SIM = true; var rr = rnd; if (o.seed != null) { var sr = mulberry(o.seed); rnd = sr; }
+  S = fresh(); helpers = []; var dt = 1 / 30, steps = Math.floor(minutes * 60 / dt), tl = [], seen = {};
+  newSite('ravine'); botInit(o);
+  var t0 = performance.now(), snaps = [];
+  for (var s = 0; s < steps; s++) {
+    botStep(dt); update(dt);
+    if (s % (30 * 60) === 0 && s > 0) snaps.push({ min: s / 1800, coins: Math.round(S.coins), gems: S.gems, lv: JSON.stringify(S.lv), unl: JSON.stringify(S.unl), finds: S.stats.finds, sites: S.stats.sites, cracked: S.stats.cracked, auto: Math.round(S.stats.autoCoins), manual: Math.round(S.stats.manualCoins) });
+  }
+  var rep = { minutes: minutes, wallMs: Math.round(performance.now() - t0), unlockSec: S.ut, final: { coins: Math.round(S.coins), gems: S.gems, lv: S.lv, unl: S.unl, depth: S.depth, finds: S.stats.finds, cracked: S.stats.cracked, sites: S.stats.sites, cells: S.stats.cells, autoCoins: Math.round(S.stats.autoCoins), manualCoins: Math.round(S.stats.manualCoins), skel: { dino: skelHave('dino') + '/' + SK.dino.parts.length, lizard: skelHave('lizard') + '/' + SK.lizard.parts.length, mammoth: skelHave('mammoth') + '/' + SK.mammoth.parts.length } }, perMinute: snaps, note: 'automated bot, speed=' + (bot.v) + ' cells/s, active=' + bot.active + ' (ESTIMATED human-like model)' };
+  S = JSON.parse(snap); SIM = wasSim; rnd = rr; bot = wasBot; P.down = wasDown; helpers = wasHelpers; syncHelpers();
+  newSite(S.biome);
+  return rep;
+}
+
+// ------------------------------------------------------------------ DOM / UI
+var el = { toast: document.getElementById('toast'), vCoin: document.getElementById('vCoin'), vGem: document.getElementById('vGem'), vBone: document.getElementById('vBone'), siteLine: document.getElementById('siteLine'), barFill: document.getElementById('barFill'), list: document.getElementById('list'), tabs: document.getElementById('tabs'), modal: document.getElementById('modal'), mbox: document.getElementById('mbox'), wrap: document.getElementById('wrap') };
+var cv = document.getElementById('c'), ctx = cv.getContext('2d'), RES = 1;
+var off = document.createElement('canvas'); off.width = W; off.height = H; var octx = off.getContext('2d'), img = octx.createImageData(W, H), px32 = new Uint32Array(img.data.buffer);
+function fit() {
+  var k = Math.min(innerWidth / 360, innerHeight / 640);
+  el.wrap.style.transform = 'translate(' + ((innerWidth - 360 * k) / 2) + 'px,' + ((innerHeight - 640 * k) / 2) + 'px) scale(' + k + ')';
+  RES = Math.min(3, Math.max(1, k * (window.devicePixelRatio || 1)));
+  cv.width = Math.round(VW * RES); cv.height = Math.round(VH * RES);
+}
+addEventListener('resize', fit);
+
+var TABS = [['brush', 'Кисть'], ['camp', 'Лагерь'], ['sites', 'Раскопы'], ['finds', 'Находки'], ['menu', 'Меню']];
+var scrollReset = false, resetArm = 0, tab = 'brush', dv = { coins: 0, gems: 0 }, campCv = null, listSig = '';
+function pipsHtml(l, m) { var s = '<span class="pips">'; for (var i = 0; i < m; i++) s += '<i class="' + (i < l ? 'f' : '') + '"></i>'; return s + '</span>'; }
+function costHtml(c, g) { return fmt(c) + ' <i class="ic coin"></i>' + (g ? ' +' + g + ' <i class="ic gem"></i>' : ''); }
+function upRow(id) {
+  var u = UPG[id], l = S.lv[id], max = l >= u.max, cost = max ? 0 : upCost(id, l), lock = u.req && !S.lv[u.req];
+  var can = !max && !lock && S.coins >= cost;
+  return '<div class="row"><div class="info"><b>' + u.name + pipsHtml(l, u.max) + '</b><small>' + (lock ? 'Сначала наймите помощника' : u.desc) + '</small></div><button class="buy ' + (max ? 'done' : can ? '' : 'no') + '" data-a="up" data-id="' + id + '">' + (max ? 'Макс.' : costHtml(cost)) + '</button></div>';
+}
+function unRow(id) {
+  var u = UNL[id], has = S.unl[id], can = S.coins >= u.coins && S.gems >= u.gems;
+  return '<div class="row"><div class="info"><b>' + u.name + '</b><small>' + u.desc + '</small></div><button class="buy ' + (has ? 'done' : can ? '' : 'no') + '" data-a="un" data-id="' + id + '">' + (has ? 'Открыто' : costHtml(u.coins, u.gems)) + '</button></div>';
+}
+function renderTabs() {
+  el.tabs.innerHTML = TABS.map(function (t) { return '<button data-tab="' + t[0] + '" class="' + (t[0] === tab ? 'on' : '') + '">' + t[1] + (badge(t[0]) ? '<span class="dot"></span>' : '') + '</button>'; }).join('');
+}
+function badge(t) {
+  if (t === 'brush') return ['radius', 'power', 'sense', 'magnet'].some(function (id) { return S.lv[id] < UPG[id].max && S.coins >= upCost(id, S.lv[id]); }) || (!S.unl.hammer && S.coins >= UNL.hammer.coins && S.gems >= UNL.hammer.gems);
+  if (t === 'camp') return ['helpers', 'hspeed', 'camp'].some(function (id) { var u = UPG[id]; return S.lv[id] < u.max && !(u.req && !S.lv[u.req]) && S.coins >= upCost(id, S.lv[id]); });
+  if (t === 'sites') return ['cut', 'desert', 'ice'].some(function (id) { return !S.unl[id] && S.coins >= UNL[id].coins && S.gems >= UNL[id].gems; });
+  return false;
+}
+function renderList() {
+  var h = '';
+  if (tab === 'brush') {
+    h = upRow('radius') + upRow('power') + upRow('sense') + upRow('magnet') + unRow('hammer');
+  } else if (tab === 'camp') {
+    h = '<canvas id="camp" width="672" height="168"></canvas><div class="sub" style="margin:0 4px 4px;text-align:center">Бонус к монетам: +' + Math.round((campMult() - 1) * 100) + '% · собрано скелетов ' + skelDone() + '/3</div>' + upRow('helpers') + upRow('hspeed') + upRow('camp');
+  } else if (tab === 'sites') {
+    BIOME_ORDER.forEach(function (b) {
+      var u = UNL[b], open = b === 'ravine' || S.unl[b], cur = S.biome === b, sk = SK[BIOMES[b].skel];
+      var desc = 'Скелет: ' + sk.name + ' ' + skelHave(BIOMES[b].skel) + '/' + sk.parts.length + (b === 'desert' ? ' · песок осыпается' : b === 'ice' ? ' · лёд тает' : b === 'cut' ? ' · камень' : '');
+      var btn;
+      if (!open) { var can = S.coins >= u.coins && S.gems >= u.gems; btn = '<button class="buy ' + (can ? '' : 'no') + '" data-a="un" data-id="' + b + '">' + costHtml(u.coins, u.gems) + '</button>'; }
+      else btn = '<button class="buy ' + (cur ? 'done' : '') + '" data-a="go" data-id="' + b + '">' + (cur ? 'Здесь' : 'Копать') + '</button>';
+      h += '<div class="row"><div class="info"><b>' + BIOMES[b].name + '</b><small>' + desc + '</small></div>' + btn + '</div>';
+    });
+    h += '<div class="row"><div class="info"><b>Новый раскоп</b><small>Заменить текущий участок</small></div><button class="buy" data-a="new">Сменить</button></div>';
+  } else if (tab === 'finds') {
+    h = '<div class="grid">';
+    Object.keys(KINDS).forEach(function (id) {
+      var k = KINDS[id]; if (k.sk) return; var e = S.coll[id];
+      h += e ? '<div class="card" style="border-color:' + RAR_COL[k.rar] + '" title="' + k.name + '"><canvas data-k="' + id + '"></canvas><em>' + e.n + '</em></div>' : '<div class="card q">?</div>';
+    });
+    h += '</div>';
+    Object.keys(SK).forEach(function (sk) {
+      h += '<div class="sk"><b>' + SK[sk].name + ' ' + skelHave(sk) + '/' + SK[sk].parts.length + (skelHave(sk) === SK[sk].parts.length ? ' — собран' : '') + '</b><div class="parts">' + SK[sk].parts.map(function (p) { return '<span class="' + (S.parts[sk + '.' + p] ? 'h' : '') + '">' + PART_RU[p] + (S.parts[sk + '.' + p] > 1 ? ' ×' + S.parts[sk + '.' + p] : '') + '</span>'; }).join('') + '</div></div>';
+    });
+  } else {
+    h = '<div class="row"><div class="info"><b>Звук</b><small>Шорох грунта и сигналы</small></div><button class="buy" data-a="snd">' + (S.set.snd ? 'Вкл' : 'Выкл') + '</button></div>' +
+      '<div class="row"><div class="info"><b>Вибрация</b><small>Только на телефоне</small></div><button class="buy" data-a="vib">' + (S.set.vib ? 'Вкл' : 'Выкл') + '</button></div>' +
+      '<div class="row"><div class="info"><b>Закончить игру</b><small>Короткий опрос</small></div><button class="buy" data-a="end">Закончить</button></div>' +
+      '<div class="row"><div class="info"><b>Сбросить прогресс</b><small>Удалит сохранение игры</small></div><button class="buy no" data-a="reset" id="btnReset">' + (Date.now() - resetArm < 3000 ? 'Точно?' : 'Сброс') + '</button></div>' +
+      '<div class="sub">Совет: кисть — над пальцем. Не давите на саму находку дольше секунды: она треснет.</div>';
+  }
+  el.list.innerHTML = h;
+  if (tab === 'finds') Array.prototype.forEach.call(el.list.querySelectorAll('canvas[data-k]'), function (c) { var k = KINDS[c.getAttribute('data-k')]; c.width = k.w * 2; c.height = k.h * 2; var x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(k.sprite, 0, 0, k.w * 2, k.h * 2); });
+  campCv = tab === 'camp' ? document.getElementById('camp') : null;
+}
+function refreshUI(force) {
+  if (force || uiDirty) { renderTabs(); var sy = scrollReset ? 0 : el.list.scrollTop; scrollReset = false; renderList(); el.list.scrollTop = sy; uiDirty = false; }
+}
+function drawCamp(tm) {
+  if (!campCv) return; var c = campCv.getContext('2d'); c.setTransform(2, 0, 0, 2, 0, 0); c.clearRect(0, 0, 336, 84);
+  var g = c.createLinearGradient(0, 0, 0, 84); g.addColorStop(0, '#3d2c52'); g.addColorStop(1, '#2a1c36'); c.fillStyle = g; c.fillRect(0, 0, 336, 84);
+  c.fillStyle = '#4a3a2c'; c.fillRect(0, 74, 336, 10);
+  // tents by camp level
+  for (var i = 0; i <= S.lv.camp; i++) { var tx = 8 + i * 22; poly(c, [[tx, 74], [tx + 10, 52], [tx + 20, 74]], i % 2 ? '#c96a3a' : '#e0a24a'); poly(c, [[tx + 7, 74], [tx + 10, 62], [tx + 13, 74]], '#2a1c36'); }
+  var sks = Object.keys(SK), ox = [100, 168, 236];
+  // skeletons positions 3 slots
+  sks.forEach(function (sk, si) {
+    var s = 0.62, bx = 92 + si * 82 - (si === 0 ? 8 : 0), by = 74 - 70 * s, done = skelHave(sk) === SK[sk].parts.length, bob = done ? Math.sin(tm / 380 + si) * 1.5 : 0;
+    LAYOUT[sk].forEach(function (L) {
+      var has = S.parts[sk + '.' + L[0]]; c.save(); c.translate(bx + L[1] * s, by + L[2] * s + bob); c.globalAlpha = has ? 1 : 0.16; drawPart(c, sk, L[0], L[3] * s, L[4] * s); c.restore();
+    });
+    c.fillStyle = done ? '#9fe89f' : '#8d7ca3'; c.font = '9px sans-serif'; c.textAlign = 'center'; c.fillText(SK[sk].name + ' ' + skelHave(sk) + '/' + SK[sk].parts.length, bx + 30, 82);
+  });
+}
+
+el.list.addEventListener('click', function (e) {
+  var b = e.target.closest('[data-a]'); if (!b) return; var a = b.getAttribute('data-a'), id = b.getAttribute('data-id');
+  audioInit();
+  if (a === 'up') buyUpgrade(id); else if (a === 'un') buyUnlock(id); else if (a === 'go') switchBiome(id);
+  else if (a === 'new') { newSite(); uiDirty = true; }
+  else if (a === 'snd') { S.set.snd = S.set.snd ? 0 : 1; uiDirty = true; save(); }
+  else if (a === 'vib') { S.set.vib = S.set.vib ? 0 : 1; uiDirty = true; save(); }
+  else if (a === 'end') showSurvey();
+  else if (a === 'reset') {
+    if (Date.now() - resetArm < 3000) { resetArm = 0; resetAll(); } else { resetArm = Date.now(); setTimeout(function () { uiDirty = true; }, 3100); }
+  }
+  uiDirty = true;
+});
+el.tabs.addEventListener('click', function (e) { var b = e.target.closest('[data-tab]'); if (!b) return; tab = b.getAttribute('data-tab'); el.list.scrollTop = 0; scrollReset = true; uiDirty = true; });
+document.getElementById('btnEnd').addEventListener('click', function () { showSurvey(); });
+
+function resetAll() {
+  try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf(PFX) === 0) localStorage.removeItem(k); }); } catch (e) {}
+  S = fresh(); helpers = []; dv.coins = 0; dv.gems = 0; promptShown = false; sessSec = 0; newSite('ravine'); uiDirty = true; toast('Прогресс сброшен', 2);
+}
+
+// modal: continue prompt + quit survey
+function openModal(html) { paused = true; el.mbox.innerHTML = html; el.modal.style.display = 'flex'; }
+function closeModal() { paused = false; el.modal.style.display = 'none'; P.down = false; }
+function showContinue() {
+  promptShown = true;
+  openModal('<h3>Вы играете уже 10 минут</h3><p>Продолжить раскопки?</p><div class="opts"><button class="go" id="cYes">Продолжить</button><button id="cNo">Нет, закончить</button></div>');
+  document.getElementById('cYes').onclick = function () { track('continue_prompt', { answer: 'yes' }); closeModal(); };
+  document.getElementById('cNo').onclick = function () { track('continue_prompt', { answer: 'no' }); showSurvey(); };
+}
+function showSurvey() {
+  var sel = { reason: null, interest: null, ret: null };
+  var reasons = ['скучно', 'непонятно', 'устал', 'всё понял', 'другое'], rets = [['да', 'Да'], ['может', 'Может быть'], ['нет', 'Нет']];
+  function html() {
+    return '<h3>Закончить игру</h3><p>Почему заканчиваете?</p><div class="opts">' + reasons.map(function (r) { return '<button data-r="' + r + '" class="' + (sel.reason === r ? 'sel' : '') + '">' + r + '</button>'; }).join('') + '</div>' +
+      '<p>Насколько было интересно (1–5)?</p><div class="opts">' + [1, 2, 3, 4, 5].map(function (n) { return '<button data-i="' + n + '" class="' + (sel.interest === n ? 'sel' : '') + '">' + n + '</button>'; }).join('') + '</div>' +
+      '<p>Вернётесь поиграть ещё?</p><div class="opts">' + rets.map(function (r) { return '<button data-t="' + r[0] + '" class="' + (sel.ret === r[0] ? 'sel' : '') + '">' + r[1] + '</button>'; }).join('') + '</div>' +
+      '<button class="go" id="sSend"' + (sel.reason && sel.interest && sel.ret ? '' : ' disabled') + '>Отправить</button> <button id="sBack" style="margin-top:8px">Назад в игру</button>';
+  }
+  function bind() {
+    el.mbox.onclick = function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      if (b.id === 'sBack') { closeModal(); return; }
+      if (b.id === 'sSend') { if (b.disabled) return; track('quit_survey', { reason: sel.reason, interest: sel.interest, 'return': sel.ret }); flushAgg(true); save(); el.mbox.innerHTML = '<h3>Спасибо!</h3><p>Ответ записан.</p><button class="go" id="sBack2">Вернуться в игру</button>'; document.getElementById('sBack2').onclick = closeModal; return; }
+      if (b.getAttribute('data-r')) sel.reason = b.getAttribute('data-r'); else if (b.getAttribute('data-i')) sel.interest = +b.getAttribute('data-i'); else if (b.getAttribute('data-t')) sel.ret = b.getAttribute('data-t');
+      el.mbox.innerHTML = html();
+    };
+  }
+  openModal(html()); bind();
+}
+
+// ------------------------------------------------------------------ input
+function setP(e) {
+  var r = cv.getBoundingClientRect(), vx = (e.clientX - r.left) / r.width * VW, vy = (e.clientY - r.top) / r.height * VH;
+  if (e.pointerType !== 'mouse') vy -= 36; // finger offset: brush sits above the fingertip
+  P.type = e.pointerType; P.bx = vx / CELL; P.by = (vy - GY) / CELL; P.vis = true;
+}
+cv.addEventListener('pointerdown', function (e) {
+  if (paused || bot && bot.manual !== true && autoOn) return;
+  try { cv.setPointerCapture(e.pointerId); } catch (er) {}
+  audioInit(); setP(e); P.down = true; P.lx = P.bx; P.ly = P.by; P.moved = 0; P.still = 0;
+  if (!agg.firstDone) { agg.firstDone = true; track('first_action', { kind: 'dig', msFromStart: Date.now() - T0 }); S.seenHint = 1; }
+  e.preventDefault();
+});
+cv.addEventListener('pointermove', function (e) { if (autoOn) return; if (P.down || e.pointerType === 'mouse') setP(e); });
+function up(e) { if (autoOn) return; P.down = false; if (e.pointerType !== 'mouse') P.vis = false; }
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+cv.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse' && !autoOn) { P.vis = false; } });
+cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+// ------------------------------------------------------------------ render
+var vig = null;
+function drawGrid() {
+  var x, y, i, tp, r, g, b, f;
+  for (y = 0; y < H; y++) {
+    var df = 1 - 0.34 * y / H;
+    for (x = 0; x < W; x++) {
+      i = y * W + x; tp = ty[i]; var cov = tp === FIND;
+      if (cov) tp = fcov[i];
+      var nz = (vr[i] - 128) / 128;
+      if (tp === AIR) {
+        var sh = (y > 0 && ty[i - W] !== AIR) ? 0.6 : 1;
+        f = (1 - 0.35 * y / H) * sh; r = (36 + nz * 5) * f; g = (26 + nz * 4) * f; b = (32 + nz * 5) * f;
+      } else {
+        var c = COL[tp]; f = (1 + nz * 0.12) * df;
+        var up = (y > 0 && ty[i - W] === AIR) ? 1.28 : 1, dn = (y < H - 1 && ty[i + W] === AIR) ? 0.74 : 1;
+        f *= up * dn;
+        var dm = cov ? 0 : 1 - hp[i] / HPMAX[tp];
+        if (tp === STONE) { f *= (1 - 0.35 * dm); if (dm > 0.15 && ((x * 7 + y * 13 + vr[i]) % 9) < 2) f *= 0.55; }
+        else f *= (1 + dm * 0.3);
+        if (tp === ICE) { if (((x + y * 2 + (vr[i] >> 3)) % 19) < 2) f += 0.22; }
+        r = c[0] * f; g = c[1] * f; b = c[2] * f;
+      }
+      px32[i] = (0xFF000000 | (b > 255 ? 255 : b) << 16 | (g > 255 ? 255 : g) << 8 | (r > 255 ? 255 : r)) >>> 0;
+    }
+  }
+  var pulse = 0.8 + 0.2 * Math.sin(frame * 0.08), sl = S.lv.sense;
+  for (var j = 0; j < F.length; j++) {
+    var fd = F[j]; if (fd.got) continue;
+    var rc = RAR_COL[fd.k.rar], rr = parseInt(rc.substr(1, 2), 16), rg = parseInt(rc.substr(3, 2), 16), rb = parseInt(rc.substr(5, 2), 16);
+    for (var k = 0; k < fd.pix.length; k++) {
+      i = fd.pix[k]; x = i % W; y = (i / W) | 0;
+      var e1 = (x > 0 && ty[i - 1] === AIR) || (x < W - 1 && ty[i + 1] === AIR) || (y > 0 && ty[i - W] === AIR) || (y < H - 1 && ty[i + W] === AIR);
+      var col = px32[i];
+      if (e1) {
+        col = fd.k.mask[k].col;
+        var sw = ((x + y - frame * 0.6) % 26 + 26) % 26;
+        if (sw < 3) { var rr2 = Math.min(255, (col & 255) + 70), gg2 = Math.min(255, ((col >> 8) & 255) + 70), bb2 = Math.min(255, ((col >> 16) & 255) + 70); col = (0xFF000000 | bb2 << 16 | gg2 << 8 | rr2) >>> 0; }
+        if (fd.cracked && ((x * 3 + y * 5) % 7 === 0 || (x + y * 2) % 11 === 0)) col = 0xFF202020;
+        if (fd.dwell > 0.3) { var fl = (frame & 4) ? 0.5 : 0; if (fl) col = 0xFF4040FF; }
+      } else {
+        var e2 = (x > 1 && ty[i - 2] === AIR) || (x < W - 2 && ty[i + 2] === AIR) || (y > 1 && ty[i - 2 * W] === AIR) || (y < H - 2 && ty[i + 2 * W] === AIR) || (x > 0 && y > 0 && ty[i - W - 1] === AIR) || (x < W - 1 && y > 0 && ty[i - W + 1] === AIR) || (x > 0 && y < H - 1 && ty[i + W - 1] === AIR) || (x < W - 1 && y < H - 1 && ty[i + W + 1] === AIR);
+        var amt = e2 ? 0.55 : (sl >= 3 ? 0.4 * pulse : sl >= 2 ? 0.22 * pulse : 0);
+        if (amt > 0) { var cr = col & 255, cg = (col >> 8) & 255, cb = (col >> 16) & 255; var m = e2 ? 0.7 : 0.9; cr = cr * m * (1 - amt) + rr * amt; cg = cg * m * (1 - amt) + rg * amt; cb = cb * m * (1 - amt) + rb * amt; col = (0xFF000000 | (cb | 0) << 16 | (cg | 0) << 8 | (cr | 0)) >>> 0; }
+      }
+      px32[i] = col;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(off, 0, GY, W * CELL, H * CELL);
+  if (sl >= 1) { // twinkles over buried finds
+    ctx.fillStyle = '#fff';
+    for (j = 0; j < F.length; j++) { fd = F[j]; if (fd.got) continue; var ph = (frame * 0.05 + j * 2.1) % 3; if (ph < 0.6) { var q = fd.pix[(j * 7 + ((frame / 40) | 0) * 5) % fd.pix.length]; var tx = (q % W) * CELL, tyy = GY + ((q / W) | 0) * CELL, s2 = Math.sin(ph / 0.6 * Math.PI) * (3 + sl); ctx.globalAlpha = 0.9; ctx.fillRect(tx - s2, tyy + 1, s2 * 2 + 3, 1.5); ctx.fillRect(tx + 1, tyy - s2, 1.5, s2 * 2 + 3); ctx.globalAlpha = 1; } }
+  }
+}
+function drawHelper(h, idx, tm) {
+  var x = h.x * CELL, y = GY + h.y * CELL, c = ctx, sw = Math.sin(h.sw) * 0.5;
+  c.save(); c.translate(x, y - 8);
+  c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(-6, 14, 12, 3);
+  c.fillStyle = '#3a6fc0'; c.fillRect(-4, 4, 8, 9); c.fillStyle = '#f0c8a0'; c.fillRect(-3, -3, 6, 6);
+  c.fillStyle = '#f0b020'; c.fillRect(-4, -6, 8, 4); c.fillStyle = '#fff'; c.fillRect(-1, -6, 2, 2);
+  c.save(); c.translate(3, 6); c.rotate(-0.6 + sw); c.fillStyle = '#7a5a3a'; c.fillRect(0, -9, 2, 12); c.fillStyle = '#aab'; c.fillRect(-3, -11, 8, 3); c.restore();
+  c.restore();
+}
+function render(tm) {
+  var c = ctx; c.setTransform(RES, 0, 0, RES, 0, 0);
+  c.fillStyle = '#150f17'; c.fillRect(0, 0, VW, VH);
+  var sx = 0, sy = 0; if (shake > 0.15) { sx = (Math.random() - .5) * shake; sy = (Math.random() - .5) * shake; shake *= 0.86; } else shake = 0;
+  c.save(); c.translate(sx, sy);
+  drawGrid();
+  // dust
+  var i, p;
+  for (i = dust.length - 1; i >= 0; i--) { p = dust[i]; c.fillStyle = p.c + (p.a * Math.max(0, 1 - p.r / 20)) + ')'; c.beginPath(); c.arc(p.x, p.y, p.r, 0, 6.3); c.fill(); }
+  // particles
+  for (i = 0; i < parts.length; i++) {
+    p = parts[i]; var a = Math.min(1, p.l / p.m * 2);
+    c.globalAlpha = a;
+    if (p.kind === 0) { c.fillStyle = PAL[p.t][p.v]; c.fillRect(p.x, p.y, p.s, p.s); }
+    else if (p.kind === 1) { c.fillStyle = '#bfe8ff'; c.fillRect(p.x, p.y, 1.5, p.s + 2); }
+    else if (p.kind === 2) { c.fillStyle = '#ffd94a'; c.fillRect(p.x - 1.5, p.y - 1.5, 3.5, 3.5); c.fillStyle = '#fff'; c.fillRect(p.x - .5, p.y - .5, 1.5, 1.5); }
+    else if (p.kind === 3) { c.fillStyle = '#e6d8b0'; c.fillRect(p.x, p.y, p.s, p.s); }
+    else if (p.kind === 4) { c.fillStyle = p.col; c.fillRect(p.x - 1, p.y - 1, p.s, p.s); }
+    else if (p.kind === 5) { c.fillStyle = '#ffd94a'; c.beginPath(); c.arc(p.x, p.y, 3, 0, 6.3); c.fill(); }
+  }
+  c.globalAlpha = 1;
+  // helpers
+  for (i = 0; i < helpers.length; i++) drawHelper(helpers[i], i, tm);
+  // shock rings
+  for (i = 0; i < rings.length; i++) { var rg = rings[i]; c.strokeStyle = 'rgba(255,200,120,' + (rg.l / rg.m) + ')'; c.lineWidth = 4 * rg.l / rg.m + 1; c.beginPath(); c.arc(rg.x, rg.y, rg.r, 0, 6.3); c.stroke(); }
+  // brush cursor
+  if (P.vis || P.down || autoOn) {
+    var bx = P.bx * CELL, by = GY + P.by * CELL, r = brushR() * CELL;
+    c.lineWidth = 1.5; c.strokeStyle = P.down ? 'rgba(255,255,255,.9)' : 'rgba(255,255,255,.45)'; c.setLineDash([4, 3]); c.beginPath(); c.arc(bx, by, r + (P.down ? Math.sin(frame * .5) * .8 : 0), 0, 6.3); c.stroke(); c.setLineDash([]);
+    // brush glyph
+    c.save(); c.translate(bx, by); c.rotate(0.7); c.fillStyle = '#8a5a30'; c.fillRect(-2, -22, 4, 18); c.fillStyle = '#d9a35a'; c.fillRect(-3, -6, 6, 5); c.fillStyle = '#f5e6c0'; c.beginPath(); c.moveTo(-3, -1); c.lineTo(3, -1); c.lineTo(1, 5); c.lineTo(-1, 5); c.closePath(); c.fill(); c.restore();
+    if (hammerCharge > 0) { c.strokeStyle = '#ffaa44'; c.lineWidth = 3; c.beginPath(); c.arc(bx, by, r + 6, -1.57, -1.57 + 6.28 * Math.min(1, hammerCharge / 0.55)); c.stroke(); }
+    else if (S.unl.hammer && P.down && P.still > 0.25) { }
+  }
+  // flying finds
+  for (i = 0; i < fly.length; i++) {
+    var fl = fly[i], k = fl.k, t = fl.t, scl, fx = fl.x, fy = fl.y, al = 1;
+    if (t < 0.9) { var e = 1 - Math.pow(1 - t / 0.9, 3); fy = fl.y - 46 * e; scl = 1 + 1.6 * e; }
+    else { var e2 = Math.min(1, (t - 0.9) / 0.55); e2 = e2 * e2; var tg = HUD_TARGET[fl.tgt]; fx = fl.x + (tg[0] - fl.x) * e2; fy = fl.y - 46 + (tg[1] - (fl.y - 46)) * e2; scl = 2.6 - 2.1 * e2; al = 1 - Math.max(0, e2 - .85) * 6; }
+    var gw = k.w * CELL * scl * 0.9, glow = c.createRadialGradient(fx, fy, 2, fx, fy, gw + 8);
+    glow.addColorStop(0, RAR_COL[k.rar]); glow.addColorStop(1, 'rgba(255,255,255,0)');
+    c.globalAlpha = 0.55 * al * (t < 0.9 ? 1 : 0.5); c.globalCompositeOperation = 'lighter'; c.fillStyle = glow; c.beginPath(); c.arc(fx, fy, gw + 8, 0, 6.3); c.fill(); c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = Math.max(0, al); c.save(); c.translate(fx, fy); c.rotate(Math.sin(t * 8) * 0.08 * (t < .9 ? 1 : 0)); c.imageSmoothingEnabled = false; c.drawImage(k.sprite, -k.w * CELL * scl / 2, -k.h * CELL * scl / 2, k.w * CELL * scl, k.h * CELL * scl); c.restore(); c.globalAlpha = 1;
+  }
+  // floating texts
+  c.textAlign = 'center'; c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.7)';
+  for (i = 0; i < texts.length; i++) { var tx = texts[i]; c.globalAlpha = Math.min(1, tx.l / tx.m * 2); c.font = '800 ' + tx.s + 'px sans-serif'; c.strokeText(tx.t, tx.x, tx.y - (1 - tx.l / tx.m) * 28); c.fillStyle = tx.c; c.fillText(tx.t, tx.x, tx.y - (1 - tx.l / tx.m) * 28); }
+  c.globalAlpha = 1;
+  c.restore();
+  // vignette
+  if (!vig) { vig = c.createRadialGradient(VW / 2, GY + H * CELL / 2, 120, VW / 2, GY + H * CELL / 2, 300); vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(0,0,0,.45)'); }
+  c.fillStyle = vig; c.fillRect(0, GY, VW, H * CELL);
+  if (flash > 0.01) { c.fillStyle = 'rgba(255,240,200,' + flash + ')'; c.fillRect(0, GY, VW, H * CELL); }
+  if (siteFade > 0) { c.fillStyle = 'rgba(20,12,24,' + siteFade + ')'; c.fillRect(0, GY, VW, H * CELL); }
+  if (banner) { var bt = banner.t, ba = bt < 0.2 ? bt / .2 : bt > 1.9 ? Math.max(0, (2.3 - bt) / .4) : 1; c.globalAlpha = ba; c.fillStyle = 'rgba(20,10,30,.75)'; c.fillRect(30, GY + H * CELL - 52, 300, 40); c.strokeStyle = banner.c; c.lineWidth = 2; c.strokeRect(30, GY + H * CELL - 52, 300, 40); c.fillStyle = '#fff'; c.font = '800 15px sans-serif'; c.textAlign = 'center'; c.fillText(banner.text, 180, GY + H * CELL - 33); c.fillStyle = banner.c; c.font = '700 11px sans-serif'; c.fillText(banner.sub, 180, GY + H * CELL - 18); c.globalAlpha = 1; }
+  if (!S.seenHint && !P.down && !autoOn) { var hy = GY + 150 + Math.sin(tm / 300) * 10, hx = 120 + (Math.sin(tm / 700)) * 60; c.fillStyle = 'rgba(255,255,255,.9)'; c.beginPath(); c.arc(hx, hy, 10, 0, 6.3); c.fill(); c.fillStyle = '#fff'; c.font = '800 16px sans-serif'; c.textAlign = 'center'; c.strokeStyle = 'rgba(0,0,0,.7)'; c.lineWidth = 3; c.strokeText('Води пальцем — копай!', 180, GY + 100); c.fillText('Води пальцем — копай!', 180, GY + 100); }
+}
+function updateFx(dt) {
+  var i, p;
+  for (i = parts.length - 1; i >= 0; i--) {
+    p = parts[i]; p.l -= dt; if (p.l <= 0) { parts[i] = parts[parts.length - 1]; parts.pop(); continue; }
+    if (p.kind === 2) { // gold fleck homes to coin counter
+      if (p.m - p.l > 0.35) { var tg = HUD_TARGET.coins, dx = tg[0] - p.x, dy = tg[1] - p.y, d = Math.sqrt(dx * dx + dy * dy) + 1; p.vx += dx / d * 1400 * dt; p.vy += dy / d * 1400 * dt; p.vx *= 0.92; p.vy *= 0.92; if (d < 14) p.l = 0; }
+      else { p.vy += 500 * dt; }
+    } else p.vy += (p.kind === 1 ? 700 : 560) * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.y > GY + H * CELL) p.l = 0;
+  }
+  for (i = dust.length - 1; i >= 0; i--) { p = dust[i]; p.r += p.vr * dt; p.y += p.vy * dt; if (p.r > 20) dust.splice(i, 1); }
+  for (i = texts.length - 1; i >= 0; i--) { texts[i].l -= dt; if (texts[i].l <= 0) texts.splice(i, 1); }
+  for (i = rings.length - 1; i >= 0; i--) { var r = rings[i]; r.l -= dt; r.r += 330 * dt; if (r.l <= 0) rings.splice(i, 1); }
+  for (i = fly.length - 1; i >= 0; i--) { var fl = fly[i]; fl.t += dt; if (fl.t > 1.45) { floatText(HUD_TARGET[fl.tgt][0] + 10, 50, '+' + (fl.gems ? fl.gems + ' самоц.' : fl.coins), fl.gems ? '#9fe8ff' : '#ffe27a', 14); fly.splice(i, 1); sfx('coin'); } else if (!fl.shown && fl.t > 0.2) { fl.shown = 1; floatText(fl.x, fl.y - 20, '+' + fl.coins + (fl.gems ? '  +' + fl.gems + ' самоц.' : ''), '#ffe27a', 17); } }
+  if (banner) { banner.t += dt; if (banner.t > 2.3) banner = null; }
+  if (flash > 0) flash = Math.max(0, flash - dt * 1.4);
+  if (siteFade > 0) siteFade = Math.max(0, siteFade - dt * 2.2);
+  if (toastT > 0) { toastT -= dt; if (toastT <= 0) el.toast.style.opacity = 0; }
+}
+var perf = { fps: 0, upd: 0, rend: 0, n: 0, acc: 0, f: 0, last: 0 };
+var lastTs = 0, uiT = 0, saveT = 0, autoOn = false, autoSpeed = 1;
+function loop(ts) {
+  requestAnimationFrame(loop);
+  var dt = Math.min(0.05, (ts - lastTs) / 1000 || 0.016); lastTs = ts;
+  var t0 = performance.now();
+  if (autoOn && bot) { for (var a = 0; a < autoSpeed; a++) { botStep(dt); update(dt); } } else update(dt);
+  updateFx(dt);
+  var t1 = performance.now(); render(ts); var t2 = performance.now();
+  perf.upd = perf.upd * .95 + (t1 - t0) * .05; perf.rend = perf.rend * .95 + (t2 - t1) * .05; perf.acc += dt; perf.f++; if (perf.acc >= 1) { perf.fps = perf.f / perf.acc; perf.f = 0; perf.acc = 0; }
+  // HUD
+  dv.coins += (S.coins - dv.coins) * Math.min(1, dt * 9); dv.gems += (S.gems - dv.gems) * Math.min(1, dt * 9);
+  var vc = fmt(Math.round(dv.coins + 0.4)), vg = String(Math.round(dv.gems)), sk = BIOMES[S.biome].skel, vb = skelHave(sk) + '/' + SK[sk].parts.length;
+  if (el.vCoin.textContent !== vc) el.vCoin.textContent = vc; if (el.vGem.textContent !== vg) el.vGem.textContent = vg; if (el.vBone.textContent !== vb) el.vBone.textContent = vb;
+  uiT += dt; if (uiT > 0.3) { uiT = 0; var sig = tab + '|' + Math.floor(S.coins / 3) + '|' + S.gems; if (sig !== listSig && !el.list.matches(':active')) { listSig = sig; uiDirty = true; } }
+  if (uiDirty) { var sig2 = 0; refreshUI(); }
+  if (campCv) drawCamp(ts);
+  saveT += dt; if (saveT > 4) { saveT = 0; save(); }
+}
+addEventListener('pagehide', function () { flushAgg(true); save(); });
+document.addEventListener('visibilitychange', function () { if (document.hidden) { flushAgg(true); save(); } });
+
+// ------------------------------------------------------------------ QA hook
+function stateSummary() {
+  var got = 0; F.forEach(function (f) { if (f.got) got++; });
+  return { src: SRC, coins: Math.round(S.coins), gems: S.gems, lv: S.lv, unl: S.unl, biome: S.biome, depth: S.depth, t: Math.round(S.t), unlockSec: S.ut, stats: S.stats, skeletons: { dino: skelHave('dino'), lizard: skelHave('lizard'), mammoth: skelHave('mammoth') }, site: { finds: F.length, got: got, expo: F.map(function (f) { return +(f.expo || 0).toFixed(2); }) }, helpers: helpers.length, sessSec: Math.round(sessSec), paused: paused, collection: Object.keys(S.coll).length };
+}
+window.__game = {
+  state: stateSummary,
+  reset: resetAll,
+  sim: runSim,
+  autoplay: function (on, speed, o) { autoOn = !!on; autoSpeed = speed || 1; if (on) { botInit(o); } else { P.down = false; } return autoOn; },
+  perf: function () { return { fps: +perf.fps.toFixed(1), updMs: +perf.upd.toFixed(2), rendMs: +perf.rend.toFixed(2), particles: parts.length }; },
+  dev: { // QA only
+    give: function (res, n) { S[res] += n; uiDirty = true; },
+    unlock: function (id) { S.unl[id] = 1; uiDirty = true; },
+    goto: function (b) { newSite(b); uiDirty = true; },
+    showContinue: showContinue, showSurvey: showSurvey,
+    step: function (n, dt) { while (n-- > 0) { update(dt || 1 / 60); updateFx(dt || 1 / 60); } },
+    expose: function () { return F.map(function (f) { return { k: f.k.id, x: f.x, y: f.y, w: f.w, h: f.h, got: f.got, expo: f.expo, cracked: f.cracked }; }); },
+    cellAt: function (x, y) { return ty[y * W + x]; },
+    setSess: function (s) { sessSec = s; }
+  }
+};
+
+// ------------------------------------------------------------------ boot
+S = load();
+fit();
+if (!PREVIEW && S.last && S.lv.helpers > 0) {
+  var away = Math.min((Date.now() - S.last) / 1000, 900);
+  if (away > 60) { var oc = Math.round(away * 0.35 * S.lv.helpers * (1 + 0.3 * S.lv.hspeed) * depthMult() * campMult()); if (oc > 0) { S.coins += oc; offlineMsg = 'Помощники раскопали за ваше отсутствие: +' + oc + ' (лимит 15 мин)'; track('resource_gain', { res: 'coins', amount: oc, via: 'offline' }); } }
+}
+dv.coins = S.coins; dv.gems = S.gems;
+syncHelpers();
+newSite(S.biome);
+siteFade = 1;
+if (offlineMsg) setTimeout(function () { toast(offlineMsg, 4); }, 600);
+if (PREVIEW) { autoOn = true; botInit({ speed: 50 }); }
+refreshUI(true);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

@@ -6,10 +6,14 @@
   let gameId = 'unknown';
   let source = 'founder'; // founder | qa_auto | player | preview
   let tester = null;      // anonymous tester code, e.g. T01 (never a name)
+  let playtest = null;    // playtest run id (?pt=...), groups one test session
+  let seq = 0;            // per-session event counter -> unique event id
+  const t0 = Date.now();
   try {
     const q = new URLSearchParams(location.search);
     if (q.get('src')) source = q.get('src');
     if (q.get('tester')) tester = q.get('tester').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12);
+    if (q.get('pt')) playtest = q.get('pt').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24);
   } catch (e) {}
 
   function load() {
@@ -20,20 +24,24 @@
   }
   function track(name, data) {
     if (source === 'preview') return null; // portal thumbnails must not pollute analytics
-    const ev = Object.assign({ game: gameId, event: name, t: Date.now(), session: sessionId, source, tester }, data || {});
-    const arr = load(); arr.push(ev); save(arr);
+    const d = Object.assign({}, data || {}); if (d.id != null) { d.uid = d.id; delete d.id; } // 'id' is reserved for the event id
+    const ev = Object.assign({ id: sessionId + '-' + (seq++), game: gameId, event: name, t: Date.now(), session: sessionId, source, tester, playtest }, d);
+    const arr = load();
+    if (arr.length && arr[arr.length - 1].id === ev.id) return ev; // dedupe
+    arr.push(ev); save(arr);
     return ev;
   }
   function init(id) {
     gameId = id;
     track('game_start');
     let ended = false;
-    const end = () => { if (!ended) { ended = true; track('session_end'); } };
+    const end = () => { if (!ended) { ended = true; track('session_end', { durMs: Date.now() - t0 }); } };
     addEventListener('pagehide', end);
     addEventListener('beforeunload', end);
   }
   function all(filterGame) {
-    const a = load();
+    const seen = new Set();
+    const a = load().filter(e => { if (!e.id) return true; if (seen.has(e.id)) return false; seen.add(e.id); return true; });
     return filterGame ? a.filter(e => e.game === filterGame) : a;
   }
   function summary(id) {

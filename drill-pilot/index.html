@@ -1,0 +1,985 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Drill Pilot</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0a0710;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#f3ece2}
+#app{position:absolute;left:0;top:0;width:360px;transform-origin:0 0;overflow:hidden;background:#120c18}
+#c{position:absolute;left:0;top:0;width:100%;height:100%;display:block;touch-action:none}
+button{font:inherit;color:inherit;border:0;cursor:pointer;touch-action:manipulation}
+.c{display:inline-block;width:.8em;height:.8em;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff2a8,#f2b21c 55%,#a8680a);vertical-align:-1px;margin-right:3px}
+#hud{position:absolute;inset:0;pointer-events:none;display:none}
+#hud .top{position:absolute;left:8px;right:8px;top:max(8px,env(safe-area-inset-top));display:flex;gap:6px;align-items:center}
+.chip{background:rgba(14,10,22,.62);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:5px 9px;font-weight:700;font-size:14px;backdrop-filter:blur(3px)}
+#hdepth{flex:1;text-align:center}
+#hud .btn{pointer-events:auto;background:rgba(14,10,22,.62);border:1px solid rgba(255,255,255,.18);border-radius:12px;padding:6px 10px;font-weight:700}
+#bars{position:absolute;left:8px;top:calc(max(8px,env(safe-area-inset-top)) + 40px);width:112px}
+.bar{height:9px;background:rgba(0,0,0,.55);border-radius:6px;margin-bottom:6px;overflow:hidden;border:1px solid rgba(255,255,255,.12);position:relative}
+.bar i{display:block;height:100%;width:50%;border-radius:6px}
+.bar span{position:absolute;left:4px;top:-1px;font-size:8px;line-height:9px;font-weight:700;opacity:.9;text-shadow:0 0 2px #000}
+#bf i{background:linear-gradient(90deg,#ff9a2a,#ffd35a)}#bh i{background:linear-gradient(90deg,#3cc0ff,#ff5a3c)}#bc i{background:linear-gradient(90deg,#9a7cff,#e6a6ff)}
+#ascend{position:absolute;right:10px;bottom:max(14px,env(safe-area-inset-bottom));width:96px;height:48px;border-radius:24px;background:linear-gradient(#3fb8ff,#1f78d8);font-weight:800;font-size:15px;pointer-events:auto;box-shadow:0 4px 14px rgba(0,0,0,.5)}
+#dash{position:absolute;left:10px;bottom:max(14px,env(safe-area-inset-bottom));width:70px;height:48px;border-radius:24px;background:linear-gradient(#ff9a2a,#d8531f);font-weight:800;font-size:14px;pointer-events:auto;display:none;box-shadow:0 4px 14px rgba(0,0,0,.5)}
+#dash.cd{filter:grayscale(.9) brightness(.6)}
+#hint{position:absolute;left:0;right:0;top:44%;text-align:center;font-size:15px;font-weight:700;text-shadow:0 2px 6px #000;pointer-events:none;display:none}
+#sheet{position:absolute;left:0;right:0;bottom:0;height:56%;min-height:330px;background:linear-gradient(#1d1428,#140d1c);border-top:2px solid #5a3d78;border-radius:16px 16px 0 0;display:flex;flex-direction:column;box-shadow:0 -8px 30px rgba(0,0,0,.6)}
+#sh{display:flex;align-items:center;padding:8px 12px 2px;gap:8px}
+#coins{font-size:20px;font-weight:800;flex:1}
+#rate{font-size:11px;opacity:.7}
+#last{padding:0 12px;font-size:11.5px;opacity:.85;min-height:15px;line-height:15px}
+#tabs{display:flex;gap:4px;padding:5px 8px}
+#tabs button{flex:1;background:#2b1f3a;border-radius:9px;padding:6px 0;font-size:12px;font-weight:700;opacity:.7}
+#tabs button.on{background:#6b3fa0;opacity:1}
+#list{flex:1;overflow-y:auto;padding:2px 8px 4px;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+.row{display:flex;align-items:center;gap:8px;background:#261a34;border-radius:11px;padding:7px 9px;margin-bottom:5px;border-left:4px solid var(--cc,#888)}
+.row .nm{flex:1;font-size:13px;font-weight:700;line-height:1.25}.row .nm small{font-weight:500;opacity:.7;font-size:11px}
+.buy{min-width:72px;background:#3a2c4c;border-radius:9px;padding:8px 6px;font-weight:800;font-size:13px;opacity:.55}
+.buy.can{background:linear-gradient(#52d36a,#2a9a44);opacity:1}
+.buy.done{background:#2e2540;opacity:.6}
+#go{margin:4px 10px max(10px,env(safe-area-inset-bottom));height:52px;border-radius:26px;background:linear-gradient(#ff9a2a,#e0561c);font-size:19px;font-weight:900;letter-spacing:.5px;box-shadow:0 4px 16px rgba(255,120,30,.4)}
+#go.pulse{animation:pl 1.1s infinite}@keyframes pl{50%{transform:scale(1.04)}}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.art{background:#261a34;border-radius:10px;padding:7px 4px;text-align:center;font-size:10.5px;line-height:1.2;border-bottom:3px solid var(--cc,#555)}
+.art b{display:block;font-size:22px;margin-bottom:2px}
+.art.no{opacity:.4}
+#toast{position:absolute;left:12px;right:12px;top:22%;text-align:center;pointer-events:none}
+.t{display:inline-block;background:rgba(14,10,22,.82);border:1px solid rgba(255,255,255,.2);border-radius:12px;padding:8px 14px;font-weight:800;font-size:15px;margin:2px;animation:tin .25s,tout .4s 2.4s forwards}
+@keyframes tin{from{transform:scale(.7);opacity:0}}@keyframes tout{to{opacity:0;transform:translateY(-12px)}}
+#modal{position:absolute;inset:0;background:rgba(5,3,10,.78);display:none;align-items:center;justify-content:center;z-index:9}
+#mbox{width:300px;max-height:88%;overflow:auto;background:#241833;border:2px solid #6b3fa0;border-radius:16px;padding:16px;text-align:center}
+#mbox h3{margin:0 0 8px;font-size:19px}#mbox p{margin:6px 0;font-size:13.5px;opacity:.9}
+.mb{display:block;width:100%;margin-top:8px;padding:11px;border-radius:12px;background:#4a3466;font-weight:800;font-size:15px}
+.mb.pri{background:linear-gradient(#52d36a,#2a9a44)}
+.chips{display:flex;flex-wrap:wrap;gap:5px;justify-content:center;margin:6px 0}
+.chip2{background:#3a2c4c;border-radius:14px;padding:6px 10px;font-size:13px;font-weight:700}.chip2.on{background:#6b3fa0;outline:2px solid #c9a6ff}
+</style>
+</head>
+<body>
+<div id="app">
+ <canvas id="c"></canvas>
+ <div id="hud">
+  <div class="top"><button class="btn" id="menu">&#9776;</button><div class="chip" id="hcoins"></div><div class="chip" id="hdepth"></div><button class="btn" id="mute">&#9835;</button></div>
+  <div id="bars"><div class="bar" id="bf"><i></i><span>ТОПЛИВО</span></div><div class="bar" id="bh"><i></i><span>ЖАР</span></div><div class="bar" id="bc"><i></i><span>ТРЮМ</span></div></div>
+  <button id="dash">РЫВОК</button>
+  <button id="ascend">ВСПЛЫТЬ</button>
+  <div id="hint"></div>
+ </div>
+ <div id="sheet">
+  <div id="sh"><div id="coins"></div><div id="rate"></div></div>
+  <div id="last"></div>
+  <div id="tabs"></div>
+  <div id="list"></div>
+  <button id="go">СПУСК</button>
+ </div>
+ <div id="toast"></div>
+ <div id="modal"><div id="mbox"></div></div>
+</div>
+<script src="../shared/analytics.js"></script>
+<script>
+(function () {
+'use strict';
+var SIM = false;
+var Q = new URLSearchParams(location.search);
+var PREVIEW = Q.get('src') === 'preview';
+var A = window.StudioAnalytics || { init: function () {}, track: function () {} };
+A.init('drill-pilot');
+var PERF0 = performance.now(), clockOff = 0;
+function nowMs() { return performance.now() - PERF0 + clockOff; }
+function T(name, data) { if (SIM) return; try { A.track(name, data); } catch (e) {} }
+
+// ------------------------------------------------------------------ constants
+var VW = 360, VH = 640, TS = 12, RS = 2, TP = TS * RS, CW = 30, CH = 32, ROWS = 330, NCH = Math.ceil(ROWS / CH);
+var AIR = 0, SOIL = 1, STONE = 2, BASALT = 3, MAGMAR = 4, CRYSR = 5, CORER = 6, BED = 7, LAVA = 20, CHEST = 21;
+var HP = [0, 1, 4, 9, 7, 12, 18, 1e9, 0, 0, 2, 3.5, 5, 7, 10];
+HP[10] = 2; HP[11] = 3.5; HP[12] = 5; HP[13] = 7; HP[14] = 10;
+var PAL = [null, [112, 78, 50], [98, 102, 114], [50, 52, 66], [118, 46, 38], [74, 62, 128], [146, 74, 44], [22, 18, 28]];
+var ORE = [
+  { n: 'Медь', v: 2, col: [236, 142, 72], r: 0 },
+  { n: 'Серебро', v: 7, col: [205, 228, 255], r: 1 },
+  { n: 'Золото', v: 20, col: [255, 212, 60], r: 2 },
+  { n: 'Самоцвет', v: 70, col: [255, 84, 222], r: 3 },
+  { n: 'Осколок ядра', v: 250, col: [110, 255, 238], r: 4 }
+];
+var RAR = ['обычная', 'необычная', 'редкая', 'эпическая', 'легендарная'];
+var RARC = ['#b8b0a8', '#6fd0ff', '#ffd23c', '#e168ff', '#5dffe0'];
+var LAYERS = [
+  { id: 'soil', n: 'Почва', y0: 0, base: SOIL, soft: SOIL, hard: STONE, heat: 0, w: [88, 10, 2, 0, 0], dark: [34, 22, 18] },
+  { id: 'stone', n: 'Камень', y0: 45, base: STONE, soft: SOIL, hard: BASALT, heat: 0.9, w: [55, 32, 11, 2, 0], dark: [26, 26, 34] },
+  { id: 'magma', n: 'Магма', y0: 120, base: MAGMAR, soft: STONE, hard: BASALT, heat: 3.6, w: [25, 40, 28, 7, 0], dark: [40, 14, 12] },
+  { id: 'crystal', n: 'Кристаллы', y0: 210, base: CRYSR, soft: MAGMAR, hard: BASALT, heat: 5.2, w: [10, 25, 40, 25, 0], dark: [20, 14, 44] },
+  { id: 'core', n: 'Ядро', y0: 300, base: CORER, soft: CRYSR, hard: CORER, heat: 7.5, w: [0, 10, 40, 40, 10], dark: [50, 20, 10] }
+];
+var ARTS = [
+  { id: 'a0', n: 'Старая монета', l: 0, r: 0 }, { id: 'a1', n: 'Окаменелый жук', l: 0, r: 1 }, { id: 'a2', n: 'Ржавый ключ', l: 0, r: 2 },
+  { id: 'a3', n: 'Трилобит', l: 1, r: 1 }, { id: 'a4', n: 'Кремниевый наконечник', l: 1, r: 2 }, { id: 'a5', n: 'Янтарь с мотыльком', l: 1, r: 3 },
+  { id: 'a6', n: 'Вулканическая бомба', l: 2, r: 1 }, { id: 'a7', n: 'Огненный опал', l: 2, r: 2 }, { id: 'a8', n: 'Слеза дракона', l: 2, r: 3 },
+  { id: 'a9', n: 'Друза', l: 3, r: 2 }, { id: 'a10', n: 'Поющий кристалл', l: 3, r: 3 }, { id: 'a11', n: 'Призма времени', l: 3, r: 4 },
+  { id: 'a12', n: 'Звёздный металл', l: 4, r: 3 }, { id: 'a13', n: 'Часы древних', l: 4, r: 4 }, { id: 'heart', n: 'Сердце планеты', l: 4, r: 4, special: 1 }
+];
+var UP = {
+  power: { n: 'Мощность бура', b: 22, g: 1.55, max: 12, cc: '#ff9a2a', v: function (l) { return 1 + 0.55 * l; }, f: function (v) { return 'сила ×' + v.toFixed(1); } },
+  fuel: { n: 'Топливный бак', b: 18, g: 1.5, max: 12, cc: '#ffd35a', v: function (l) { return 28 + 7 * l; }, f: function (v) { return Math.round(v) + ' ед. топлива'; } },
+  cool: { n: 'Охлаждение', b: 40, g: 1.6, max: 10, cc: '#3cc0ff', v: function (l) { return 0.45 + 0.5 * l; }, f: function (v) { return '−' + v.toFixed(2) + ' жара/с'; } },
+  cargo: { n: 'Трюм', b: 28, g: 1.55, max: 12, cc: '#c79cff', v: function (l) { return 10 + 4 * l; }, f: function (v) { return v + ' ед. руды'; } },
+  magnet: { n: 'Магнит руды', b: 60, g: 1.7, max: 6, cc: '#ff6f9a', v: function (l) { return l ? 14 + 10 * l : 0; }, f: function (v) { return v ? 'радиус ' + Math.round(v) + ' px' : 'нет'; } },
+  drones: { n: 'Дроны-копатели', b: 140, g: 2.1, max: 6, cc: '#5dffb0', need: 1, v: function (l) { return l; }, f: function (v) { return v + ' шт.'; } },
+  dyield: { n: 'КПД дронов', b: 180, g: 1.8, max: 8, cc: '#5dffb0', need: 1, v: function (l) { return 1 + 0.4 * l; }, f: function (v) { return '×' + v.toFixed(1) + ' добычи'; } },
+  dash: { n: 'Рывок (двойной тап)', b: 120, g: 1, max: 1, cc: '#ff5a3c', v: function (l) { return l; }, f: function (v) { return v ? 'открыт' : 'прорыв сквозь твёрдую породу'; } }
+};
+var GATES = [null, { cost: 60, req: null }, { cost: 1400, req: { power: 4, cool: 2 } }, { cost: 6500, req: { power: 7, cool: 5 } }, { cost: 26000, req: { power: 9, cool: 7, fuel: 6 } }];
+var DRONE_BASE = 0.22;
+
+// ------------------------------------------------------------------ rng / noise
+function hash(a, b, c) { var h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) + Math.imul(c | 0, 2147483647)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return h >>> 0; }
+function rngf(seed) { return function () { seed = (seed + 0x6D2B79F5) | 0; var t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function vnoise(x, y, seed) {
+  var xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  var u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  var a = hash(xi, yi, seed) / 4294967296, b = hash(xi + 1, yi, seed) / 4294967296, c = hash(xi, yi + 1, seed) / 4294967296, d = hash(xi + 1, yi + 1, seed) / 4294967296;
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+function angDiff(a, b) { var d = b - a; while (d > Math.PI) d -= 6.2831853; while (d < -Math.PI) d += 6.2831853; return d; }
+function K(n) { n = Math.floor(n); if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'; if (n >= 1e4) return (n / 1e3).toFixed(1) + 'k'; return '' + n; }
+function layerIdx(row) { return row < 45 ? 0 : row < 120 ? 1 : row < 210 ? 2 : row < 300 ? 3 : 4; }
+function isSolid(t) { return (t >= 1 && t <= 7) || (t >= 10 && t <= 14); }
+
+// ------------------------------------------------------------------ state
+var SAVE_KEY = 'drill-pilot_save';
+function newState() {
+  return { v: 1, coins: 0, up: { power: 0, fuel: 0, cool: 0, cargo: 0, magnet: 0, drones: 0, dyield: 0, dash: 0 }, gates: [1, 0, 0, 0, 0], deepest: 0, dives: 0, planet: 0,
+    collected: {}, flags: {}, stats: { ores: [0, 0, 0, 0, 0], totalCoins: 0, playMs: 0, bestDive: 0 }, lastSeen: Date.now(), muted: false, tab: 'up' };
+}
+function newR() {
+  return { mode: 'base', T: 0, drill: { x: 180, y: -16, a: Math.PI / 2, av: 0 }, targetA: Math.PI / 2, fuel: 0, heat: 0, cargo: { count: 0, value: 0, by: [0, 0, 0, 0, 0] }, trail: [], input: { down: false, sx: 0, sy: 0, wx: 0, wy: 0, bot: false },
+    cam: { y: -190 }, shake: 0, flash: 0, flashC: '255,255,255', dashT: 0, dashCd: 0, speed: 0, act: [], drones: [], passAcc: 0, popCd: 0, maxRow: 0, diveT: 0, spin: 0, last: null, tiles: 0, magT: 0, stuckT: 0,
+    curHp: 0, blocked: false, ascendReason: '', paused: false, coreHit: false, fullT: 0, lastBlockT: 0, area: 0, botOn: false, botT: 0, botTgt: null, simLog: null, simDive: 0, blockedBed: 0, ascV: 420 };
+}
+var S = loadState(), R = newR(), Wd = null;
+function loadState() {
+  var s = newState();
+  if (PREVIEW) return s;
+  try { var j = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); if (j && j.v === 1) { for (var k in j) s[k] = j[k]; s.up = Object.assign(newState().up, j.up); s.stats = Object.assign(newState().stats, j.stats); } } catch (e) {}
+  return s;
+}
+function saveState() {
+  if (PREVIEW || SIM) return;
+  S.lastSeen = Date.now();
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {}
+}
+function resetProgress() {
+  if (!SIM) { try { var ks = []; for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf('drill-pilot_') === 0) ks.push(k); } ks.forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {} }
+  var mu = S.muted; S = newState(); S.muted = mu; R = newR(); Wd = null; if (!SIM) { T('action', { kind: 'reset', count: 1 }); ui.sheetShow(true); ui.hudShow(false); ui.renderSheet(); ui.coins(true); }
+}
+function upLvl(id) { return S.up[id]; }
+function upVal(id) { return UP[id].v(S.up[id]); }
+function upCost(id) { var u = UP[id]; return Math.round(u.b * Math.pow(u.g, S.up[id])); }
+function artCount() { var n = 0; for (var k in S.collected) if (S.collected[k] && k.charAt(0) !== 'o') n++; return n; }
+function sellMult() { return (1 + 0.02 * artCount()) * (1 + 0.3 * S.planet); }
+function cargoCap() { return upVal('cargo'); }
+function droneRate() { var n = S.up.drones; if (!n) return 0; var best = layerIdx(S.deepest); return n * DRONE_BASE * upVal('dyield') * (1 + 0.6 * best) * sellMult(); }
+function gateOk(i) { var g = GATES[i]; if (!g) return false; if (!S.gates[i - 1]) return false; if (g.req) for (var k in g.req) if (S.up[k] < g.req[k]) return false; return true; }
+function totalUps() { var n = 0; for (var k in S.up) n += S.up[k]; return n; }
+
+// ------------------------------------------------------------------ analytics helpers
+var agg = {}, aggT = 0, digAgg = 0, steerAgg = 0, actT = 0, firstDone = false;
+function gain(res, via, amt) { if (SIM) return; var k = res + '|' + via; agg[k] = (agg[k] || 0) + amt; }
+function flushAgg(force) {
+  if (SIM) return;
+  for (var k in agg) { var p = k.split('|'); if (agg[k] > 0) T('resource_gain', { res: p[0], via: p[1], amount: Math.round(agg[k]) }); }
+  agg = {};
+  if (digAgg > 0) { T('action', { kind: 'dig', count: digAgg }); digAgg = 0; }
+  if (steerAgg > 0) { T('action', { kind: 'steer', count: steerAgg }); steerAgg = 0; }
+}
+function firstAction(kind) { if (firstDone || SIM) return; firstDone = true; T('first_action', { kind: kind, msFromStart: Math.round(nowMs()) }); }
+function unlock(what, id, label) {
+  var k = what + '_' + id; if (S.flags[k]) return; S.flags[k] = 1;
+  T('unlock', { what: what, id: id, msFromStart: Math.round(nowMs()) });
+  if (R.simLog) R.simLog.tl.push({ t: Math.round(R.T), what: what + ':' + id });
+  if (label) ui.toast(label, '#ffd23c');
+}
+
+// ------------------------------------------------------------------ world
+function newWorld(seed) { return { seed: seed, chunks: [] }; }
+function chunkOf(ty) { var cy = (ty / CH) | 0; return Wd.chunks[cy] || (Wd.chunks[cy] = genChunk(cy)); }
+function tileAt(tx, ty) { if (tx < 0 || tx >= CW) return BED; if (ty < 0) return AIR; if (ty >= ROWS) return BED; return chunkOf(ty).t[(ty % CH) * CW + tx]; }
+function pickOre(r, L) { var w = LAYERS[L].w, s = 0, i; for (i = 0; i < 5; i++) s += w[i]; var x = r() * s; for (i = 0; i < 5; i++) { x -= w[i]; if (x < 0) return i; } return 0; }
+function genChunk(cy) {
+  var ch = { cy: cy, t: new Uint8Array(CW * CH), dmg: {}, ores: [], lava: [], chests: [], canvas: null, g: null };
+  var R2 = rngf(hash(Wd.seed, cy, 77)), seed = Wd.seed & 0xffff, lx, ly, i, wy, L, n, tp;
+  for (ly = 0; ly < CH; ly++) {
+    wy = cy * CH + ly;
+    for (lx = 0; lx < CW; lx++) {
+      i = ly * CW + lx;
+      if (wy >= ROWS) { ch.t[i] = BED; continue; }
+      var li = layerIdx(wy); L = LAYERS[li];
+      n = vnoise(lx / 5.5, wy / 5.5, seed) * 0.75 + vnoise(lx / 2.2, wy / 2.2, seed + 5) * 0.25;
+      tp = L.base; if (n > 0.64) tp = L.soft; else if (n < 0.27) tp = L.hard;
+      if (li > 0 && wy < L.y0 + 2 && !S.gates[li]) tp = BED;
+      ch.t[i] = tp;
+    }
+  }
+  function put(lx, ly, v, force) { if (lx < 0 || lx >= CW || ly < 0 || ly >= CH) return false; var wy = cy * CH + ly; if (wy >= ROWS) return false; var c = ch.t[ly * CW + lx]; if (c === BED) return false; if (!force && !isSolid(c)) return false; ch.t[ly * CW + lx] = v; return true; }
+  // ore veins
+  var nv = 6 + ((R2() * 3) | 0), v;
+  for (v = 0; v < nv; v++) {
+    var vy = (R2() * CH) | 0, vx = (R2() * CW) | 0, wyv = cy * CH + vy; if (wyv >= ROWS) continue;
+    var oi = pickOre(R2, layerIdx(wyv)), len = 3 + ((R2() * 5) | 0);
+    for (var s = 0; s < len; s++) { put(vx, vy, 10 + oi); vx += ((R2() * 3) | 0) - 1; vy += ((R2() * 3) | 0) - 1; }
+  }
+  // caves with chests
+  if (cy * CH + CH > 14 && R2() < 0.62) {
+    var ccx = 7 + ((R2() * (CW - 14)) | 0), ccy = 6 + ((R2() * 20) | 0), rx = 3 + R2() * 3, ry = 2 + R2() * 2;
+    if (cy === 0) ccy = Math.max(ccy, 16);
+    var floorY = 0;
+    for (ly = Math.floor(ccy - ry) - 1; ly <= ccy + ry + 1; ly++) for (lx = Math.floor(ccx - rx) - 1; lx <= ccx + rx + 1; lx++) {
+      var dx = (lx - ccx) / rx, dy = (ly - ccy) / ry; if (dx * dx + dy * dy <= 1 && put(lx, ly, AIR)) { if (ly > floorY) floorY = ly; }
+    }
+    var wyc = cy * CH + ccy;
+    if (put(Math.round(ccx), floorY, CHEST, true)) ch.chests.push([Math.round(ccx), floorY]);
+    if (layerIdx(wyc) >= 2 && R2() < 0.55) { put(Math.round(ccx) - 2, floorY, LAVA, true); put(Math.round(ccx) + 2, floorY, LAVA, true); put(Math.round(ccx) - 3, floorY, LAVA, true); }
+  }
+  // lava pockets (magma and deeper)
+  var wy0 = cy * CH;
+  if (layerIdx(wy0 + 16) >= 2) {
+    var np = 1 + ((R2() * 3) | 0);
+    for (v = 0; v < np; v++) {
+      var px = 3 + ((R2() * (CW - 6)) | 0), py = 3 + ((R2() * (CH - 6)) | 0), pr = 1.4 + R2() * 1.4;
+      for (ly = Math.floor(py - pr); ly <= py + pr; ly++) for (lx = Math.floor(px - pr); lx <= px + pr; lx++) if ((lx - px) * (lx - px) + (ly - py) * (ly - py) <= pr * pr) put(lx, ly, LAVA);
+    }
+  }
+  // planet core cluster
+  if (cy * CH <= 322 && cy * CH + CH > 322) {
+    var cly = 322 - cy * CH;
+    for (ly = cly - 3; ly <= cly + 3; ly++) for (lx = 12; lx <= 18; lx++) if ((lx - 15) * (lx - 15) + (ly - cly) * (ly - cly) <= 9) put(lx, ly, 14);
+  }
+  // indexes
+  for (i = 0; i < CW * CH; i++) { tp = ch.t[i]; if (tp >= 10 && tp <= 14) ch.ores.push(i); else if (tp === LAVA) ch.lava.push(i); }
+  return ch;
+}
+
+// ------------------------------------------------------------------ chunk drawing
+function hx(x, y) { return hash(x, y, 991); }
+function drawTile(ch, lx, ly) {
+  var g = ch.g; if (!g) return;
+  var x = lx * TP, y = ly * TP; g.clearRect(x, y, TP, TP);
+  var tp = ch.t[ly * CW + lx]; if (!isSolid(tp)) return;
+  var wx = lx, wy = ch.cy * CH + ly, h = hx(wx, wy), base = tp, ore = -1;
+  if (tp >= 10) { ore = tp - 10; base = LAYERS[layerIdx(wy)].base; if (base === CORER && layerIdx(wy) < 4) base = STONE; }
+  var c = PAL[base], vr = (h & 15) - 8;
+  g.fillStyle = 'rgb(' + clamp(c[0] + vr, 0, 255) + ',' + clamp(c[1] + vr, 0, 255) + ',' + clamp(c[2] + vr, 0, 255) + ')';
+  g.fillRect(x, y, TP, TP);
+  if (base === BED) { g.save(); g.beginPath(); g.rect(x, y, TP, TP); g.clip(); g.fillStyle = '#ffcf33'; for (var sI = -TP; sI < TP * 2; sI += 12) { g.beginPath(); g.moveTo(x + sI, y + TP); g.lineTo(x + sI + 6, y + TP); g.lineTo(x + sI + 6 + TP, y); g.lineTo(x + sI + TP, y); g.fill(); } g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(x, y, TP, TP); g.restore(); }
+  // speckles
+  g.fillStyle = 'rgba(255,255,255,.09)'; g.fillRect(x + ((h >> 4) & 15), y + ((h >> 8) & 15), 4 + (h & 3), 3);
+  g.fillStyle = 'rgba(0,0,0,.14)'; g.fillRect(x + ((h >> 12) & 15), y + ((h >> 16) & 15), 5, 4);
+  if (base === BASALT) { g.fillStyle = 'rgba(255,255,255,.06)'; g.fillRect(x + 2, y + ((h >> 3) & 15), TP - 4, 2); }
+  if (base === MAGMAR) { g.fillStyle = 'rgba(255,120,40,.18)'; g.fillRect(x + ((h >> 5) & 15), y + ((h >> 9) & 15), 3, 7); }
+  if (base === CRYSR) { g.fillStyle = 'rgba(180,160,255,.22)'; g.beginPath(); g.moveTo(x + 8, y + 17); g.lineTo(x + 11, y + 6 + (h & 3)); g.lineTo(x + 14, y + 17); g.fill(); }
+  if (ore >= 0) {
+    var oc = ORE[ore].col, i;
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(x + 1, y + 1, TP - 2, TP - 2);
+    var cols = 'rgb(' + oc[0] + ',' + oc[1] + ',' + oc[2] + ')';
+    for (i = 0; i < (ore === 3 ? 2 : 4); i++) {
+      var px = x + 3 + ((h >> (i * 4)) & 15) % (TP - 8), py = y + 3 + ((h >> (i * 3 + 2)) & 15) % (TP - 8), sz = ore === 3 ? 8 : ore === 4 ? 7 : 4 + (i & 1) * 2;
+      g.fillStyle = cols; g.beginPath(); g.moveTo(px, py - sz / 2); g.lineTo(px + sz / 2, py); g.lineTo(px, py + sz / 2); g.lineTo(px - sz / 2, py); g.fill();
+      g.fillStyle = 'rgba(255,255,255,.75)'; g.fillRect(px - 1, py - 1, 2, 2);
+    }
+  }
+  // edges
+  var nu = tileAt(wx, wy - 1), nd = tileAt(wx, wy + 1), nl = tileAt(wx - 1, wy), nr = tileAt(wx + 1, wy);
+  if (!isSolid(nu)) { g.fillStyle = wy === 0 ? '#5fae3a' : 'rgba(255,255,255,.22)'; g.fillRect(x, y, TP, wy === 0 ? 6 : 3); }
+  if (!isSolid(nd)) { g.fillStyle = 'rgba(0,0,0,.4)'; g.fillRect(x, y + TP - 3, TP, 3); }
+  if (!isSolid(nl)) { g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(x, y, 2, TP); }
+  if (!isSolid(nr)) { g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(x + TP - 2, y, 2, TP); }
+}
+function buildCanvas(ch) {
+  var c = document.createElement('canvas'); c.width = CW * TP; c.height = CH * TP; ch.canvas = c; ch.g = c.getContext('2d');
+  for (var ly = 0; ly < CH; ly++) for (var lx = 0; lx < CW; lx++) drawTile(ch, lx, ly);
+}
+function setTile(tx, ty, v) {
+  var ch = chunkOf(ty); ch.t[(ty % CH) * CW + tx] = v; delete ch.dmg[(ty % CH) * CW + tx];
+  if (ch.g) for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+    var x = tx + dx, y = ty + dy; if (x < 0 || x >= CW || y < 0 || y >= ROWS) continue;
+    var c2 = chunkOf(y); if (c2.g) drawTile(c2, x, y % CH);
+  }
+}
+
+// ------------------------------------------------------------------ UI (DOM)
+var $ = function (id) { return document.getElementById(id); };
+var app, cv, ctx, k = 1, dispCoins = 0, lastSheetKey = '';
+var ui = {
+  toast: function (txt, col) { if (SIM) return; var d = document.createElement('div'); d.className = 't'; d.textContent = txt; if (col) d.style.color = col; var t = $('toast'); t.appendChild(d); while (t.children.length > 3) t.removeChild(t.firstChild); setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 2900); },
+  hudShow: function (v) { if (SIM) return; $('hud').style.display = v ? 'block' : 'none'; $('dash').style.display = v && S.up.dash ? 'block' : 'none'; },
+  sheetShow: function (v) { if (SIM) return; $('sheet').style.display = v ? 'flex' : 'none'; },
+  coins: function (snap) { if (SIM) return; if (snap) dispCoins = S.coins; },
+  renderSheet: function () { if (SIM) return; renderSheet(); }
+};
+var TABS = [['up', 'Бур'], ['dr', 'Дроны'], ['dp', 'Глубины'], ['co', 'Находки'], ['st', 'Меню']];
+function renderSheet() {
+  var tabs = $('tabs'), list = $('list'), h = '', i;
+  tabs.innerHTML = TABS.map(function (t) { return '<button data-tab="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('');
+  var sc = list.scrollTop;
+  function row(id, cc, nm, sub, btn, cost, cls) { return '<div class="row" style="--cc:' + cc + '"><div class="nm">' + nm + '<br><small>' + sub + '</small></div><button class="buy ' + (cls || '') + '" data-buy="' + id + '" data-cost="' + cost + '">' + btn + '</button></div>'; }
+  if (S.tab === 'up') {
+    ['power', 'fuel', 'cool', 'cargo', 'magnet', 'dash'].forEach(function (id) {
+      var u = UP[id], l = S.up[id], mx = l >= u.max, nx = u.v(l + 1);
+      h += row(id, u.cc, u.n + ' <small>ур. ' + l + '/' + u.max + '</small>', u.f(u.v(l)) + (mx ? '' : ' → ' + u.f(nx)), mx ? 'МАКС' : '<i class="c"></i>' + K(upCost(id)), mx ? 0 : upCost(id), mx ? 'done' : '');
+    });
+    h += '<div class="row" style="--cc:#555"><div class="nm"><small>Бур всегда движется. Веди пальцем: бур поворачивает к касанию. Мягкая порода — быстро, твёрдая — медленно. Двойной тап — рывок.</small></div></div>';
+  } else if (S.tab === 'dr') {
+    if (!S.gates[1]) h += '<div class="row"><div class="nm"><small>Дроны откроются после пропуска в слой «Камень» (вкладка Глубины).</small></div></div>';
+    else {
+      ['drones', 'dyield'].forEach(function (id) {
+        var u = UP[id], l = S.up[id], mx = l >= u.max;
+        h += row(id, u.cc, u.n + ' <small>ур. ' + l + '/' + u.max + '</small>', u.f(u.v(l)) + (mx ? '' : ' → ' + u.f(u.v(l + 1))), mx ? 'МАКС' : '<i class="c"></i>' + K(upCost(id)), mx ? 0 : upCost(id), mx ? 'done' : '');
+      });
+      h += '<div class="row" style="--cc:#555"><div class="nm"><small>Дроны: (1) пассивно копают всегда, даже пока вас нет (офлайн до 2 ч, 50%); (2) во время спуска летят за буром по туннелю и собирают жилы рядом. Доход сейчас: ' + droneRate().toFixed(2) + ' монет/с.</small></div></div>';
+    }
+  } else if (S.tab === 'dp') {
+    for (i = 1; i < 5; i++) {
+      var g = GATES[i], L = LAYERS[i], open = S.gates[i], req = '';
+      if (g.req) for (var kk in g.req) req += (S.up[kk] >= g.req[kk] ? '' : '<b style="color:#ff8a8a">') + UP[kk].n + ' ≥ ' + g.req[kk] + (S.up[kk] >= g.req[kk] ? '; ' : '</b>; ');
+      var okp = gateOk(i);
+      h += row('gate' + i, '#' + ['', 'b0b0c0', 'ff5a3c', 'a58cff', 'ff9a2a'][i], 'Слой «' + L.n + '» <small>от ' + L.y0 + ' м · жар ' + L.heat + '/с</small>', open ? 'Пропуск куплен' : (req ? 'Нужно: ' + req : 'Нужен пропуск') + (!S.gates[i - 1] ? 'Сначала предыдущий слой' : ''), open ? 'ОТКРЫТ' : '<i class="c"></i>' + K(g.cost), open ? 0 : g.cost, open ? 'done' : (okp ? '' : 'locked'));
+    }
+    h += '<div class="row" style="--cc:#555"><div class="nm"><small>Рекорд глубины: ' + S.deepest + ' м. Ядро планеты на 322 м.</small></div></div>';
+    if (S.collected.heart) h += '<div class="row" style="--cc:#5dffe0"><div class="nm">Новая планета <small>сброс прокачки и слоёв, +30% к продаже навсегда, твёрже порода</small></div><button class="buy can" data-planet="1" data-cost="0">ЛЕТЕТЬ</button></div>';
+  } else if (S.tab === 'co') {
+    h += '<div class="row" style="--cc:#555"><div class="nm"><small>Артефакты: ' + artCount() + '/' + ARTS.length + ' · каждый даёт +2% к продаже. Ищи сундуки в пещерах.</small></div></div><div class="grid">';
+    ARTS.forEach(function (a) { var f = S.collected[a.id]; h += '<div class="art ' + (f ? '' : 'no') + '" style="--cc:' + RARC[a.r] + '"><b>' + (f ? '◆' : '?') + '</b>' + (f ? a.n : '???') + '<br><span style="color:' + RARC[a.r] + '">' + RAR[a.r] + '</span></div>'; });
+    h += '</div><div class="row" style="--cc:#555;margin-top:6px"><div class="nm"><small>Добыто: ' + ORE.map(function (o, i) { return o.n + ' ' + S.stats.ores[i]; }).join(' · ') + '</small></div></div>';
+  } else {
+    h += '<div class="row"><div class="nm">Звук и вибрация</div><button class="buy can" data-act="mute">' + (S.muted ? 'ВЫКЛ' : 'ВКЛ') + '</button></div>';
+    h += '<div class="row"><div class="nm">Закончить игру <small>короткий опрос</small></div><button class="buy can" data-act="quit">ОПРОС</button></div>';
+    h += '<div class="row"><div class="nm">Сбросить прогресс <small>удалит сохранение игры</small></div><button class="buy" data-act="reset" id="rst">СБРОС</button></div>';
+    h += '<div class="row"><div class="nm"><small>Drill Pilot · прототип B04 · спусков: ' + S.dives + ' · ' + (PREVIEW ? 'превью (ничего не пишется)' : 'сохранение: localStorage drill-pilot_*') + '</small></div></div>';
+  }
+  list.innerHTML = h; list.scrollTop = sc;
+  $('go').className = S.dives === 0 ? 'pulse' : '';
+  updateAfford();
+  $('rate').innerHTML = S.up.drones ? 'дроны +' + droneRate().toFixed(2) + '/с' : '';
+}
+function updateAfford() {
+  var bs = $('list').querySelectorAll('[data-cost]');
+  for (var i = 0; i < bs.length; i++) { var b = bs[i], c = +b.getAttribute('data-cost'); if (b.classList.contains('done') || b.classList.contains('locked')) { if (b.classList.contains('locked')) b.classList.remove('can'); continue; } if (c > 0) b.classList.toggle('can', S.coins >= c); }
+}
+function lastLine() {
+  var L = R.last; if (!L) return 'Нажми СПУСК и веди бур пальцем к жилам.';
+  return 'Спуск ' + S.dives + ': ' + L.depth + ' м · руда ' + L.count + ' · +' + K(L.value) + ' монет' + (L.reason === 'heat' ? ' · ПЕРЕГРЕВ (−50% груза)' : L.reason === 'fuel' ? ' · топливо кончилось' : L.reason === 'full' ? ' · трюм полон' : '');
+}
+function buy(id) {
+  var u = UP[id]; if (!u || S.up[id] >= u.max) return false;
+  if (u.need && !S.gates[u.need]) return false;
+  var c = upCost(id); if (S.coins < c) { return false; }
+  S.coins -= c; S.up[id]++; sfxBuy();
+  T('upgrade_buy', { upgrade: id, level: S.up[id], cost: c, res: 'coins' });
+  if (R.simLog) R.simLog.tl.push({ t: Math.round(R.T), what: 'buy:' + id + S.up[id] });
+  if (id === 'drones' && S.up[id] === 1) unlock('feature', 'drone', 'Открыт дрон-копатель!');
+  if (id === 'magnet' && S.up[id] === 1) unlock('feature', 'magnet', 'Открыт магнит руды!');
+  if (id === 'dash' && S.up[id] === 1) { unlock('feature', 'dash', 'Открыт рывок: двойной тап!'); }
+  if (id === 'power' && S.up[id] % 3 === 0) unlock('item', 'drill_tier' + (S.up[id] / 3), 'Новый бур: ' + ['', 'стальной', 'алмазный', 'плазменный', 'квантовый'][S.up[id] / 3 | 0] + '!');
+  if (!SIM) { renderSheet(); saveState(); }
+  return true;
+}
+function buyGate(i) {
+  var g = GATES[i]; if (!g || S.gates[i] || !gateOk(i) || S.coins < g.cost) return false;
+  S.coins -= g.cost; S.gates[i] = 1; sfxBuy();
+  T('upgrade_buy', { upgrade: 'gate_' + LAYERS[i].id, level: 1, cost: g.cost, res: 'coins' });
+  if (R.simLog) R.simLog.tl.push({ t: Math.round(R.T), what: 'gate:' + LAYERS[i].id });
+  unlock('feature', 'pass_' + LAYERS[i].id, 'Пропуск куплен: ' + LAYERS[i].n);
+  if (!SIM) { renderSheet(); saveState(); }
+  return true;
+}
+function newPlanet() {
+  S.planet++; S.coins = 0; S.up = newState().up; S.gates = [1, 0, 0, 0, 0]; S.deepest = 0; S.collected.heart = 0;
+  unlock('area', 'planet' + S.planet, 'Новая планета! Порода твёрже, цены выше');
+  T('upgrade_buy', { upgrade: 'planet', level: S.planet, cost: 0, res: 'coins' });
+  renderSheet(); saveState();
+}
+// modals
+function modal(html, buttons) {
+  if (SIM) return;
+  $('mbox').innerHTML = html + (buttons || []).map(function (b, i) { return '<button class="mb ' + (b.pri ? 'pri' : '') + '" data-mb="' + i + '">' + b.t + '</button>'; }).join('');
+  $('modal').style.display = 'flex'; R.paused = true; modal.btns = buttons || [];
+}
+function closeModal() { $('modal').style.display = 'none'; R.paused = false; }
+function showSurvey() {
+  var sel = { reason: '', interest: 0, ret: '' };
+  function chips(id, arr) { return '<div class="chips" id="' + id + '">' + arr.map(function (a) { return '<span class="chip2" data-v="' + a + '">' + a + '</span>'; }).join('') + '</div>'; }
+  modal('<h3>Закончить игру</h3><p>Почему заканчиваешь?</p>' + chips('qr', ['скучно', 'непонятно', 'устал', 'всё понял', 'другое']) + '<p>Насколько интересно (1–5)?</p>' + chips('qi', ['1', '2', '3', '4', '5']) + '<p>Вернёшься в игру?</p>' + chips('qb', ['да', 'может', 'нет']),
+    [{ t: 'Отправить', pri: 1, f: function () { if (!sel.reason || !sel.interest || !sel.ret) { ui.toast('Выбери по пункту в каждой строке'); return false; } flushAgg(); T('quit_survey', { reason: sel.reason, interest: +sel.interest, 'return': sel.ret }); saveState(); closeModal(); modal('<h3>Спасибо!</h3><p>Ответ записан. Можно закрыть вкладку или продолжить играть.</p>', [{ t: 'Играть дальше', pri: 1, f: function () { closeModal(); } }]); return false; } }, { t: 'Назад', f: function () { closeModal(); } }]);
+  var map = { qr: 'reason', qi: 'interest', qb: 'ret' };
+  $('mbox').onclick = function (e) { var t = e.target; if (t.classList && t.classList.contains('chip2')) { var p = t.parentNode; [].forEach.call(p.children, function (c) { c.classList.remove('on'); }); t.classList.add('on'); sel[map[p.id]] = t.getAttribute('data-v'); } };
+}
+var promptShown = false;
+function showContinuePrompt() {
+  if (promptShown) return; promptShown = true;
+  modal('<h3>Ты играешь уже 10 минут</h3><p>Продолжить?</p>', [
+    { t: 'Да, продолжить', pri: 1, f: function () { T('continue_prompt', { answer: 'yes' }); closeModal(); } },
+    { t: 'Нет, закончить', f: function () { T('continue_prompt', { answer: 'no' }); closeModal(); showSurvey(); } }]);
+}
+
+// ------------------------------------------------------------------ audio / haptics
+var AC = null, mg, dOsc, dGain, dFilt, nGain, lastVib = 0, noiseBuf = null;
+function audioInit() {
+  if (AC || SIM) return;
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)(); mg = AC.createGain(); mg.gain.value = S.muted ? 0 : 0.5; mg.connect(AC.destination);
+    dOsc = AC.createOscillator(); dOsc.type = 'sawtooth'; dOsc.frequency.value = 62; dFilt = AC.createBiquadFilter(); dFilt.type = 'lowpass'; dFilt.frequency.value = 420; dGain = AC.createGain(); dGain.gain.value = 0;
+    dOsc.connect(dFilt); dFilt.connect(dGain); dGain.connect(mg); dOsc.start();
+    var len = AC.sampleRate, b = AC.createBuffer(1, len, AC.sampleRate), d = b.getChannelData(0); for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1; noiseBuf = b;
+    var ns = AC.createBufferSource(); ns.buffer = b; ns.loop = true; var bp = AC.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.7; nGain = AC.createGain(); nGain.gain.value = 0; ns.connect(bp); bp.connect(nGain); nGain.connect(mg); ns.start();
+  } catch (e) { AC = null; }
+}
+function blip(f, d, type, vol, f2) {
+  if (!AC || S.muted) return; var o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime; o.type = type || 'sine'; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + d);
+  g.gain.setValueAtTime(vol || 0.15, t); g.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(g); g.connect(mg); o.start(t); o.stop(t + d + 0.02);
+}
+function burst(d, f, vol) {
+  if (!AC || S.muted || !noiseBuf) return; var s = AC.createBufferSource(), bp = AC.createBiquadFilter(), g = AC.createGain(), t = AC.currentTime; s.buffer = noiseBuf; bp.type = 'bandpass'; bp.frequency.value = f; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+  s.connect(bp); bp.connect(g); g.connect(mg); s.start(t, Math.random() * 0.5, d + 0.02);
+}
+function vibe(p) { if (SIM || S.muted) return; var n = performance.now(); if (n - lastVib < 70) return; lastVib = n; try { if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate(p); } catch (e) {} }
+function sfxBuy() { blip(520, 0.12, 'triangle', 0.18, 880); setTimeout(function () { blip(880, 0.18, 'triangle', 0.16, 1320); }, 90); vibe(15); }
+function sfxPick(r) { var f = [660, 784, 988, 1175, 1568][r]; blip(f, 0.16, 'sine', 0.14 + r * 0.02, f * 1.5); if (r >= 2) setTimeout(function () { blip(f * 1.25, 0.2, 'sine', 0.14, f * 1.9); }, 70); if (r >= 3) setTimeout(function () { blip(f * 1.5, 0.3, 'triangle', 0.14, f * 2.4); }, 150); vibe(r >= 2 ? [14, 20, 14] : 10); }
+function audioTick() {
+  if (!AC) return; var drilling = R.mode === 'dive' && !R.paused, t = AC.currentTime;
+  var hpv = R.curHp || 0;
+  dGain.gain.setTargetAtTime(drilling ? (R.blocked ? 0.085 : 0.045) : 0, t, 0.05);
+  dOsc.frequency.setTargetAtTime(52 + (R.blocked ? 22 : 0) + R.speed * 0.28 + (R.dashT > 0 ? 30 : 0), t, 0.06);
+  dFilt.frequency.setTargetAtTime(260 + hpv * 40 + R.speed * 3, t, 0.08);
+  nGain.gain.setTargetAtTime(drilling && R.blocked ? 0.07 + Math.min(0.08, hpv * 0.012) : 0, t, 0.04);
+  mg.gain.setTargetAtTime(S.muted ? 0 : 0.5, t, 0.05);
+}
+
+// ------------------------------------------------------------------ particles
+var P = [];
+function pAdd(p) { if (SIM) return; if (P.length > 520) P.splice(0, 40); P.push(p); }
+function chips(x, y, col, n, spd, ang, spread) {
+  if (SIM) return;
+  for (var i = 0; i < n; i++) { var a = ang + (Math.random() - 0.5) * spread, s = spd * (0.4 + Math.random()); pAdd({ ty: 0, x: x, y: y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, l: 0.45 + Math.random() * 0.45, m: 0.9, sz: 1.5 + Math.random() * 2.5, col: col, g: 120 }); }
+}
+function sparks(x, y, n, ang, spread, col) {
+  if (SIM) return;
+  for (var i = 0; i < n; i++) { var a = ang + (Math.random() - 0.5) * spread, s = 90 + Math.random() * 160; pAdd({ ty: 1, x: x, y: y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, l: 0.25 + Math.random() * 0.3, m: 0.5, sz: 1.5, col: col || '255,200,90', g: 60 }); }
+}
+function popup(x, y, txt, col, big) { if (SIM) return; pAdd({ ty: 3, x: x, y: y, vx: 0, vy: -34, l: 1.1, m: 1.1, txt: txt, col: col, sz: big ? 15 : 11 }); }
+function ring(x, y, col, r) { if (SIM) return; pAdd({ ty: 2, x: x, y: y, vx: 0, vy: 0, l: 0.5, m: 0.5, col: col, sz: r }); }
+function orb(x, y, col) { if (SIM) return; pAdd({ ty: 4, x: x, y: y, vx: 0, vy: 0, l: 0.3, m: 0.3, col: col, sz: 3 }); }
+function shake(v) { if (SIM) return; R.shake = Math.max(R.shake, v); }
+function flashScreen(c, a) { if (SIM) return; R.flash = a; R.flashC = c; }
+
+// ------------------------------------------------------------------ game logic
+function colStr(c) { return c[0] + ',' + c[1] + ',' + c[2]; }
+function pickupOre(oi, tx, ty, mode) {
+  var o = ORE[oi], wx = tx * TS + TS / 2, wy = ty * TS + TS / 2;
+  if (mode === 'drone') {
+    var val = Math.round(o.v * sellMult() * 0.9); S.coins += val; S.stats.totalCoins += val; gain('coins', 'auto', val);
+    popup(wx, wy, '+' + val, '#7dffb0'); sparks(wx, wy, 5, 0, 6.3, '120,255,176'); return true;
+  }
+  var cap = cargoCap();
+  if (R.cargo.count >= cap) { if (R.fullT <= 0) { R.fullT = 1.2; ui.toast('ТРЮМ ПОЛОН — всплывай!', '#ff8a5a'); burst(0.12, 300, 0.1); } if (R.simLog) R.simLog.full = (R.simLog.full || 0) + 1; return false; }
+  R.cargo.count++; R.cargo.value += o.v; R.cargo.by[oi]++; S.stats.ores[oi]++;
+  var col = colStr(o.col); chips(wx, wy, 'rgb(' + col + ')', 8, 110, 0, 6.3); orb(wx, wy, col);
+  popup(wx, wy - 4, '+' + o.n + ' ' + o.v, 'rgb(' + col + ')', o.r >= 2);
+  sfxPick(o.r); if (o.r >= 2) { ring(wx, wy, col, 40); shake(2 + o.r); flashScreen(col, 0.12 + o.r * 0.03); }
+  if (!S.collected['o' + oi]) { S.collected['o' + oi] = 1; T('collect', { item: 'ore_' + ['copper', 'silver', 'gold', 'gem', 'core_shard'][oi], rarity: RAR[o.r] }); ui.toast('Новая находка: ' + o.n + ' (' + RAR[o.r] + ')', RARC[o.r]); }
+  if (oi === 4 && !S.collected.heart) { S.collected.heart = 1; R.coreHit = true; T('collect', { item: 'heart', rarity: RAR[4] }); unlock('area', 'core_heart', 'СЕРДЦЕ ПЛАНЕТЫ!'); flashScreen('93,255,224', 0.6); shake(12); }
+  return true;
+}
+function clearTile(tx, ty, mode) {
+  var tp = tileAt(tx, ty); if (!isSolid(tp) || tp === BED) return;
+  var wx = tx * TS + TS / 2, wy = ty * TS + TS / 2, base = tp >= 10 ? LAYERS[layerIdx(ty)].base : tp;
+  setTile(tx, ty, AIR);
+  R.tiles++; digAgg++;
+  if (tp >= 10) pickupOre(tp - 10, tx, ty, mode);
+  if (!SIM) {
+    var pc = PAL[base], d = R.drill, ba = d.a + Math.PI;
+    chips(wx, wy, 'rgb(' + pc[0] + ',' + pc[1] + ',' + pc[2] + ')', 3 + (HP[base] > 3 ? 2 : 0), 90, ba, 2.2);
+    if (HP[base] >= 4) { sparks(wx, wy, 3, ba, 2, base === MAGMAR ? '255,130,50' : '255,225,140'); shake(1.2 + HP[base] * 0.12); burst(0.06, 500 + HP[base] * 60, 0.05); }
+    else burst(0.04, 260, 0.025);
+  }
+}
+function openChest(tx, ty) {
+  setTile(tx, ty, AIR); var li = layerIdx(ty), r = Math.random, wx = tx * TS + 6, wy = ty * TS + 6;
+  var miss = ARTS.filter(function (a) { return !a.special && !S.collected[a.id] && a.l <= li + 1 && a.l >= Math.max(0, li - 1); });
+  chips(wx, wy, 'rgb(255,210,60)', 18, 140, -1.57, 6.3); sparks(wx, wy, 16, -1.57, 6.3); ring(wx, wy, '255,210,60', 60); shake(7); flashScreen('255,220,90', 0.35); vibe([20, 30, 40]);
+  blip(520, 0.2, 'triangle', 0.18, 1040); setTimeout(function () { blip(1040, 0.3, 'triangle', 0.16, 1560); }, 120);
+  if (miss.length && r() < 0.34) {
+    var a = miss[(r() * miss.length) | 0]; S.collected[a.id] = 1; T('collect', { item: a.id + '_' + a.n, rarity: RAR[a.r] });
+    ui.toast('Артефакт: ' + a.n + ' (' + RAR[a.r] + ') +2% к продаже', RARC[a.r]); popup(wx, wy - 10, a.n, RARC[a.r], true);
+    if (R.simLog) R.simLog.tl.push({ t: Math.round(R.T), what: 'artifact:' + a.id });
+  } else {
+    var amt = Math.round(70 * (1 + li * 2.4) * (0.6 + r() * 0.8) * sellMult()); S.coins += amt; S.stats.totalCoins += amt; gain('coins', 'reward', amt);
+    ui.toast('Сундук: +' + K(amt) + ' монет', '#ffd23c'); popup(wx, wy - 10, '+' + amt, '#ffd23c', true);
+    if (R.simLog) R.simLog.tl.push({ t: Math.round(R.T), what: 'chest:' + amt });
+  }
+  if (!S.flags.chest1) { S.flags.chest1 = 1; unlock('feature', 'cave_chest', null); }
+}
+function startDive() {
+  if (R.mode !== 'base') return;
+  audioInit(); S.dives++;
+  var qseed = Q.get('seed') ? (+Q.get('seed') | 0) : 0;
+  if (!(Wd && Wd.pre === S.dives)) Wd = newWorld(hash(S.planet, S.dives, 12345) ^ qseed);
+  R.mode = 'dive'; R.fuel = upVal('fuel'); R.heat = 0; R.cargo = { count: 0, value: 0, by: [0, 0, 0, 0, 0] }; R.trail = [{ x: 180, y: -14 }]; R.drill = { x: 180, y: -12, a: Math.PI / 2, av: 0 }; R.targetA = Math.PI / 2;
+  R.diveT = 0; R.maxRow = 0; R.dashT = 0; R.dashCd = 0; R.speed = 0; R.fullT = 0; R.tiles = 0; R.blockedBed = 0; R.area = 0; R.drones = [];
+  for (var i = 0; i < S.up.drones; i++) R.drones.push({ x: 180, y: -20, cd: 1 + i * 0.4 });
+  if (!SIM) {
+    P.length = 0; ui.sheetShow(false); ui.hudShow(true); $('hint').style.display = S.dives <= 2 ? 'block' : 'none'; $('hint').textContent = 'Води пальцем — бур поворачивает к касанию';
+    T('action', { kind: 'dive_start', count: 1 }); chips(180, 0, 'rgb(112,78,50)', 20, 120, -1.57, 2.5);
+  }
+}
+function beginAscend(reason) {
+  if (R.mode !== 'dive') return;
+  R.mode = 'ascend'; R.ascendReason = reason; R.input.down = false;
+  if (reason === 'heat') { R.cargo.count = Math.floor(R.cargo.count / 2); R.cargo.value = Math.floor(R.cargo.value / 2); ui.toast('ПЕРЕГРЕВ! Потеряна половина груза', '#ff6a4a'); shake(12); flashScreen('255,60,30', 0.6); blip(220, 0.5, 'sawtooth', 0.2, 80); vibe([60, 40, 90]); }
+  else if (reason === 'fuel') ui.toast('Топливо кончилось — автоподъём', '#ffd35a');
+  else if (reason === 'full') ui.toast('Трюм полон — подъём', '#c79cff');
+  var len = 0, t = R.trail; for (var i = 1; i < t.length; i++) len += Math.hypot(t[i].x - t[i - 1].x, t[i].y - t[i - 1].y);
+  R.ascV = Math.max(420, len / 3.6);
+  if (!SIM) { $('hint').style.display = 'none'; T('action', { kind: 'ascend_' + reason, count: 1 }); }
+}
+function finishDive() {
+  var c = R.cargo, val = Math.round(c.value * sellMult());
+  S.coins += val; S.stats.totalCoins += val; gain('coins', 'manual', val);
+  var depth = Math.max(0, R.maxRow); S.stats.bestDive = Math.max(S.stats.bestDive, val);
+  R.last = { depth: depth, count: c.count, value: val, reason: R.ascendReason };
+  R.mode = 'base'; R.drill = { x: 180, y: -16, a: Math.PI / 2, av: 0 }; R.targetA = Math.PI / 2; R.heat = 0; R.speed = 0;
+  if (R.simLog) R.simLog.dives.push({ t: Math.round(R.T), depth: depth, ore: c.count, coins: val, reason: R.ascendReason });
+  if (!SIM) {
+    flushAgg(); T('action', { kind: 'dive_end', count: 1 });
+    T('dive_end', { depth: depth, ore: c.count, coins: val, reason: R.ascendReason, durMs: Math.round(R.diveT * 1000) });
+    ui.hudShow(false); ui.sheetShow(true); $('last').textContent = lastLine(); renderSheet(); saveState();
+    if (val > 0) { for (var i = 0; i < Math.min(14, 3 + val / 20); i++) pAdd({ ty: 5, x: 180 + (Math.random() - 0.5) * 30, y: -30, vx: (Math.random() - 0.5) * 60, vy: -80 - Math.random() * 80, l: 0.9, m: 0.9, sz: 3 }); blip(700, 0.1, 'triangle', 0.15, 1400); }
+    if (R.coreHit) { R.coreHit = false; modal('<h3>Ядро достигнуто!</h3><p>Ты добрался до Сердца планеты и собрал ' + artCount() + '/' + ARTS.length + ' артефактов. Во вкладке «Глубины» можно улететь на новую планету.</p>', [{ t: 'Круто', pri: 1, f: function () { closeModal(); } }]); }
+  }
+}
+function layerHeat(row) { var L = LAYERS[layerIdx(row)]; return L.heat * (1 + 0.012 * (row - L.y0)); }
+
+function blockedAt(x, y) {
+  var r = 5.1, tx0 = Math.floor((x - r) / TS), tx1 = Math.floor((x + r) / TS), ty0 = Math.floor((y - r) / TS), ty1 = Math.floor((y + r) / TS);
+  for (var ty = ty0; ty <= ty1; ty++) for (var tx = tx0; tx <= tx1; tx++) {
+    if (!isSolid(tileAt(tx, ty))) continue;
+    var cx = clamp(x, tx * TS, tx * TS + TS), cy = clamp(y, ty * TS, ty * TS + TS), dx = x - cx, dy = y - cy;
+    if (dx * dx + dy * dy < r * r) return true;
+  }
+  return false;
+}
+function digTiles(dt) {
+  var d = R.drill, cx = d.x + Math.cos(d.a) * 7, cy = d.y + Math.sin(d.a) * 7, r = 7.6;
+  var rate = 3 * upVal('power') * (R.dashT > 0 ? 3.2 : 1);
+  var tx0 = Math.floor((cx - r) / TS), tx1 = Math.floor((cx + r) / TS), ty0 = Math.floor((cy - r) / TS), ty1 = Math.floor((cy + r) / TS), hpSum = 0, cnt = 0, bedHit = false;
+  R.act.length = 0;
+  for (var ty = ty0; ty <= ty1; ty++) for (var tx = tx0; tx <= tx1; tx++) {
+    var tp = tileAt(tx, ty); if (!isSolid(tp)) continue;
+    var ccx = clamp(cx, tx * TS, tx * TS + TS), ccy = clamp(cy, ty * TS, ty * TS + TS), dx = cx - ccx, dy = cy - ccy;
+    if (dx * dx + dy * dy > r * r) continue;
+    if (tp === BED) { bedHit = true; continue; }
+    var hp = HP[tp] * (1 + 0.3 * S.planet), ch = chunkOf(ty), key = (ty % CH) * CW + tx, dm = (ch.dmg[key] || 0) + rate * dt;
+    hpSum += hp; cnt++;
+    if (dm >= hp) { ch.dmg[key] = 0; clearTile(tx, ty, 'drill'); } else { ch.dmg[key] = dm; if (R.act.length < 8) R.act.push([tx, ty, dm / hp]); }
+  }
+  R.curHp = cnt ? hpSum / cnt : 0;
+  if (bedHit) { R.blockedBed += dt; if (!SIM && R.blockedBed > 0.5 && !R.bedMsg) { R.bedMsg = 1; ui.toast('Дальше пропуск: купи его в «Глубины»', '#ffd23c'); setTimeout(function () { R.bedMsg = 0; }, 4000); } } else R.blockedBed = 0;
+}
+function steerInput() {
+  var inp = R.input, d = R.drill;
+  if (inp.down) {
+    var wx = inp.bot ? inp.wx : inp.sx, wy = inp.bot ? inp.wy : inp.sy + R.cam.y, dx = wx - d.x, dy = wy - d.y;
+    if (dx * dx + dy * dy > 49) R.targetA = Math.atan2(dy, dx);
+  }
+}
+function updateDive(dt) {
+  var d = R.drill; R.diveT += dt; R.spin += dt * (14 + R.speed * 0.15);
+  steerInput();
+  var diff = angDiff(d.a, R.targetA), want = clamp(diff * 7, -3.6, 3.6);
+  d.av += (want - d.av) * Math.min(1, dt * 9); d.a += d.av * dt;
+  if (R.dashT > 0) R.dashT -= dt; if (R.dashCd > 0) R.dashCd -= dt; if (R.fullT > 0) R.fullT -= dt;
+  var vmax = (66 + 5 * S.up.power) * (R.dashT > 0 ? 1.7 : 1), step = vmax * dt, n = Math.max(1, Math.ceil(step / 3)), ss = step / n, mv = 0, i;
+  var ca = Math.cos(d.a), sa = Math.sin(d.a);
+  for (i = 0; i < n; i++) {
+    var nx = d.x + ca * ss, ny = d.y + sa * ss;
+    if (!blockedAt(nx, ny)) { d.x = nx; d.y = ny; mv += ss; }
+    else if (Math.abs(ca) > 0.2 && !blockedAt(nx, d.y)) { d.x = nx; mv += Math.abs(ca) * ss; }
+    else if (Math.abs(sa) > 0.2 && !blockedAt(d.x, ny)) { d.y = ny; mv += Math.abs(sa) * ss; }
+    else break;
+  }
+  if (d.y < -4) d.y = -4;
+  R.blocked = mv < step * 0.6; R.speed += (mv / dt - R.speed) * Math.min(1, dt * 8);
+  var tr = R.trail, lt = tr[tr.length - 1]; if (Math.hypot(d.x - lt.x, d.y - lt.y) >= 6) tr.push({ x: d.x, y: d.y });
+  digTiles(dt);
+  var row = Math.max(0, Math.floor(d.y / TS)); if (row > R.maxRow) R.maxRow = row; if (row > S.deepest) S.deepest = row;
+  var li = layerIdx(row); if (li > R.area) { R.area = li; }
+  if (li > 0 || row >= 0) { var keyA = li; if (!S.flags['area_' + LAYERS[li].id] && row > LAYERS[li].y0 + 1) { unlock('area', LAYERS[li].id, li > 0 ? 'Новая глубина: ' + LAYERS[li].n + '!' : null); if (li > 0 && !SIM) { flashScreen('255,255,255', 0.35); shake(6); } } }
+  // fuel + heat
+  R.fuel -= dt * (1 + 0.1 * R.curHp + (R.dashT > 0 ? 2.5 : 0));
+  var g = layerHeat(row), cool = 0.45 + 0.5 * S.up.cool, dH = g - cool; if (g === 0) dH = -1.5; dH = Math.max(dH, -4);
+  // pickups: lava / chest
+  var tx0 = Math.floor((d.x - 8) / TS), tx1 = Math.floor((d.x + 8) / TS), ty0 = Math.floor((d.y - 8) / TS), ty1 = Math.floor((d.y + 8) / TS), lava = false;
+  for (var ty = ty0; ty <= ty1; ty++) for (var tx = tx0; tx <= tx1; tx++) {
+    var tp = tileAt(tx, ty);
+    if (tp === LAVA) { var lx = clamp(d.x, tx * TS, tx * TS + TS) - d.x, ly = clamp(d.y, ty * TS, ty * TS + TS) - d.y; if (lx * lx + ly * ly < 36) lava = true; }
+    else if (tp === CHEST) openChest(tx, ty);
+  }
+  if (lava) { dH += 42; if (!SIM) { shake(2.5); sparks(d.x, d.y, 2, 0, 6.3, '255,110,30'); if (!R.lavaSfx || R.T - R.lavaSfx > 0.4) { R.lavaSfx = R.T; burst(0.2, 200, 0.1); vibe(25); } } }
+  R.heat = clamp(R.heat + dH * dt, 0, 100);
+  // magnet
+  R.magT -= dt;
+  if (S.up.magnet && R.magT <= 0) {
+    R.magT = 0.12; var mr = upVal('magnet'), mt = Math.ceil(mr / TS), mcx = Math.floor(d.x / TS), mcy = Math.floor(d.y / TS);
+    for (var yy = mcy - mt; yy <= mcy + mt; yy++) for (var xx = mcx - mt; xx <= mcx + mt; xx++) {
+      var t2 = tileAt(xx, yy); if (t2 < 10 || t2 > 14) continue; var ddx = xx * TS + 6 - d.x, ddy = yy * TS + 6 - d.y;
+      if (ddx * ddx + ddy * ddy <= mr * mr) { if (R.cargo.count >= cargoCap()) { yy = 1e9; break; } clearTile(xx, yy, 'magnet'); }
+    }
+  }
+  updateDrones(dt);
+  // tutorial hint hide
+  if (!SIM && R.diveT > 6) $('hint').style.display = 'none';
+  // end conditions
+  if (R.heat >= 100) beginAscend('heat');
+  else if (R.fuel <= 0) beginAscend('fuel');
+  else if (R.cargo.count >= cargoCap() && R.fullT > 0) beginAscend('full');
+  if (!SIM && R.heat > 72 && Math.floor(R.T * 3) !== Math.floor((R.T - dt) * 3)) { blip(900, 0.08, 'square', 0.07); vibe(12); }
+  if (!SIM && R.fuel < 6 && Math.floor(R.T * 2) !== Math.floor((R.T - dt) * 2)) blip(440, 0.06, 'square', 0.05);
+  // emit drilling particles
+  if (!SIM && R.blocked && R.curHp > 0) {
+    var hx2 = d.x + ca * 12, hy2 = d.y + sa * 12, cnt2 = R.curHp > 3 ? 2 : 1;
+    if (Math.random() < 0.9) chips(hx2, hy2, 'rgb(150,120,90)', cnt2, 100, d.a + Math.PI, 2.2);
+    if (R.curHp >= 4 && Math.random() < 0.6) sparks(hx2, hy2, 2, d.a + Math.PI, 1.6, R.heat > 50 ? '255,120,60' : '255,225,150');
+    shake(Math.min(2.2, 0.5 + R.curHp * 0.15));
+  }
+  if (!SIM && R.speed > 30 && Math.random() < 0.4) pAdd({ ty: 2, x: d.x - ca * 12, y: d.y - sa * 12, vx: 0, vy: 0, l: 0.35, m: 0.35, col: R.heat > 60 ? '255,100,60' : '255,170,80', sz: 6 });
+}
+function updateDrones(dt) {
+  var tr = R.trail, d = R.drill;
+  for (var i = 0; i < R.drones.length; i++) {
+    var dr = R.drones[i], idx = Math.max(0, tr.length - 1 - (i + 1) * 9), tp = tr[idx] || tr[0];
+    var tx = tp.x + Math.sin(R.T * 2 + i * 2) * 8, ty = tp.y + Math.cos(R.T * 2.3 + i) * 5;
+    dr.x += (tx - dr.x) * Math.min(1, dt * 5); dr.y += (ty - dr.y) * Math.min(1, dt * 5);
+    dr.cd -= dt;
+    if (dr.cd <= 0) {
+      dr.cd = 0.6;
+      var cx = Math.floor(dr.x / TS), cy = Math.floor(dr.y / TS), best = -1, bx = 0, by = 0;
+      for (var yy = cy - 3; yy <= cy + 3; yy++) for (var xx = cx - 3; xx <= cx + 3; xx++) { var t2 = tileAt(xx, yy); if (t2 >= 10 && t2 <= 14 && t2 > best) { best = t2; bx = xx; by = yy; } }
+      if (best > 0) {
+        dr.cd = 1.7 / upVal('dyield');
+        if (!SIM) { var n2 = 6; for (var q = 0; q < n2; q++) { var f = q / n2; pAdd({ ty: 1, x: dr.x + (bx * TS + 6 - dr.x) * f, y: dr.y + (by * TS + 6 - dr.y) * f, vx: 0, vy: 0, l: 0.18, m: 0.18, sz: 1.6, col: '120,255,200', g: 0 }); } }
+        clearTile(bx, by, 'drone');
+      }
+    }
+  }
+}
+function updateAscend(dt) {
+  var d = R.drill, tr = R.trail, rem = R.ascV * dt; R.spin -= dt * 20; R.speed = R.ascV;
+  while (rem > 0 && tr.length) {
+    var p = tr[tr.length - 1], dx = p.x - d.x, dy = p.y - d.y, dist = Math.hypot(dx, dy);
+    if (dist <= rem) { d.x = p.x; d.y = p.y; rem -= dist; tr.pop(); if (dist > 0.01) d.a = Math.atan2(-dy, -dx); } else { d.x += dx / dist * rem; d.y += dy / dist * rem; d.a = Math.atan2(-dy, -dx); rem = 0; }
+  }
+  R.heat = Math.max(0, R.heat - 14 * dt);
+  for (var i = 0; i < R.drones.length; i++) { var dr = R.drones[i]; dr.x += (d.x + (i - 1) * 14 - dr.x) * Math.min(1, dt * 4); dr.y += (d.y + 14 - dr.y) * Math.min(1, dt * 4); }
+  if (!SIM && Math.random() < 0.7) pAdd({ ty: 2, x: d.x, y: d.y + 8, vx: 0, vy: 0, l: 0.3, m: 0.3, col: '110,200,255', sz: 5 });
+  if (!tr.length) finishDive();
+}
+function passive(dt) {
+  var rate = droneRate(); if (!rate) return;
+  R.passAcc += rate * dt;
+  if (R.passAcc >= 1) {
+    R.popCd -= dt;
+    if (R.popCd <= 0 || SIM) { var n = Math.floor(R.passAcc); R.passAcc -= n; S.coins += n; S.stats.totalCoins += n; gain('coins', 'auto', n); R.popCd = 1.2;
+      if (!SIM && R.mode === 'base') popup(120 + Math.random() * 120, -50, '+' + n, '#7dffb0'); }
+  }
+}
+function updateBase(dt) { var d = R.drill; if (!SIM && (!Wd || Wd.pre !== S.dives + 1)) { Wd = newWorld(hash(S.planet, S.dives + 1, 12345) ^ (Q.get('seed') ? (+Q.get('seed') | 0) : 0)); Wd.pre = S.dives + 1; } R.spin += dt * 3; R.speed = 0; R.blocked = false; d.y = -16 + Math.sin(R.T * 2) * 1.2; }
+
+function update(dt) {
+  R.T += dt; S.stats.playMs += SIM ? 0 : dt * 1000;
+  passive(dt);
+  if (R.mode === 'dive') updateDive(dt); else if (R.mode === 'ascend') updateAscend(dt); else updateBase(dt);
+}
+
+// ------------------------------------------------------------------ bot (scripted player)
+function botBuy() {
+  var guard = 0;
+  while (guard++ < 30) {
+    var nextG = 0, i; for (i = 1; i < 5; i++) if (!S.gates[i]) { nextG = i; break; }
+    if (nextG && gateOk(nextG) && S.coins >= GATES[nextG].cost) { buyGate(nextG); continue; }
+    var hold = nextG && gateOk(nextG) && S.coins >= GATES[nextG].cost * 0.5 ? GATES[nextG].cost : 0;
+    var W = { power: 1.2, cargo: 1.1, fuel: 1.0, cool: LAYERS.length && layerIdx(S.deepest) >= 2 || S.gates[2] ? 1.0 : 0.5, magnet: 0.7, drones: 0.9, dyield: 0.6, dash: 3 };
+    var bestId = null, bestS = 1e18;
+    for (var id in UP) { var u = UP[id]; if (S.up[id] >= u.max) continue; if (u.need && !S.gates[u.need]) continue; var c = upCost(id); if (c > S.coins) continue; if (hold && c > hold * 0.12) continue; var sc = c / W[id]; if (sc < bestS) { bestS = sc; bestId = id; } }
+    // want reqs of next gate boosted
+    if (nextG && GATES[nextG].req) for (var rk in GATES[nextG].req) if (S.up[rk] < GATES[nextG].req[rk] && upCost(rk) <= S.coins && S.up[rk] < UP[rk].max) { bestId = rk; break; }
+    if (!bestId) break; buy(bestId);
+  }
+}
+function botTick(dt) {
+  var inp = R.input; inp.bot = true;
+  if (R.mode === 'base') { R.botT += dt; if (R.botT > 0.6) { R.botT = 0; botBuy(); startDive(); } inp.down = false; return; }
+  if (R.mode !== 'dive') { inp.down = false; return; }
+  var d = R.drill; inp.down = true;
+  if (R.cargo.count >= cargoCap() - 0 || R.heat > 84) { beginAscend(R.heat > 84 ? 'bot_heat' : 'full'); return; }
+  if (R.blockedBed > 2.5 && R.cargo.count >= 3) { beginAscend('barrier'); return; }
+  R.botT += dt;
+  if (R.botT > 0.2 || !R.botTgt) {
+    R.botT = 0; var cx = Math.floor(d.x / TS), cy = Math.floor(d.y / TS), best = null, bs = 0;
+    var hi = 0; for (var gi = 1; gi < 5; gi++) if (S.gates[gi]) hi = gi; var seek = hi > 0 && !S.flags['area_' + LAYERS[hi].id], minVal = seek ? 7 : 0;
+    for (var yy = cy - 3; yy <= cy + 14; yy++) for (var xx = cx - 9; xx <= cx + 9; xx++) {
+      var t = tileAt(xx, yy); if (t < 10 || t > 14) continue;
+      var dist = Math.hypot(xx - cx, yy - cy), val = ORE[t - 10].v; if (dist < 1 || val < minVal) continue;
+      var lav = false; for (var ly = -2; ly <= 2 && !lav; ly++) for (var lx = -2; lx <= 2; lx++) if (tileAt(xx + lx, yy + ly) === LAVA) { lav = true; break; }
+      if (lav) continue;
+      var sc = Math.pow(val, 0.6) / (1 + dist * 0.5) * (yy >= cy ? 1.3 : 0.6); if (sc > bs) { bs = sc; best = [xx, yy]; }
+    }
+    // chests
+    for (yy = cy - 2; yy <= cy + 10; yy++) for (xx = cx - 10; xx <= cx + 10; xx++) if (tileAt(xx, yy) === CHEST) { var lv = false; for (ly = -2; ly <= 2 && !lv; ly++) for (lx = -3; lx <= 3; lx++) if (tileAt(xx + lx, yy + ly) === LAVA) { lv = true; break; } if (!lv && Math.hypot(xx - cx, yy - cy) < 9) { best = [xx, yy]; bs = 99; } }
+    R.botTgt = best ? { x: best[0] * TS + 6, y: best[1] * TS + 6 } : { x: 180 + Math.sin(R.T * 0.4) * 80, y: d.y + 70 };
+    if (seek && cy < LAYERS[hi].y0 + 3 && !(best && best[1] > cy)) R.botTgt = { x: 180 + Math.sin(R.T * 0.4) * 60, y: d.y + 70 };
+    // avoid lava directly ahead
+    var ax = Math.cos(d.a), ay = Math.sin(d.a);
+    for (var s = 1; s <= 4; s++) if (tileAt(Math.floor((d.x + ax * s * TS) / TS), Math.floor((d.y + ay * s * TS) / TS)) === LAVA) { R.botTgt = { x: d.x - ay * 60 + (d.x < 180 ? 40 : -40), y: d.y + ax * 0 + 10 }; break; }
+  }
+  inp.wx = R.botTgt.x; inp.wy = R.botTgt.y;
+}
+function simulate(minutes, opts) {
+  opts = opts || {};
+  var oS = S, oR = R, oW = Wd, oSim = SIM, oP = P;
+  SIM = true; S = newState(); if (opts.state) Object.assign(S, JSON.parse(JSON.stringify(opts.state))); R = newR(); Wd = null; P = [];
+  R.simLog = { tl: [], dives: [] }; R.botOn = true;
+  var dt = 1 / 30, steps = Math.round(minutes * 60 / dt), t0 = performance.now(), snaps = [], nextSnap = 60;
+  try {
+    for (var i = 0; i < steps; i++) {
+      botTick(dt); update(dt);
+      if (R.T >= nextSnap) { snaps.push({ min: Math.round(R.T / 60), coins: Math.floor(S.coins), deepest: S.deepest, dives: S.dives, ups: totalUps(), drones: S.up.drones, art: artCount(), rate: +droneRate().toFixed(2) }); nextSnap += 60; }
+    }
+  } finally {
+    var res = { minutes: minutes, simSeconds: Math.round(R.T), wallMs: Math.round(performance.now() - t0), dives: S.dives, coins: Math.floor(S.coins), totalCoins: Math.floor(S.stats.totalCoins), deepest: S.deepest, up: JSON.parse(JSON.stringify(S.up)), gates: S.gates.slice(), artifacts: artCount(), ores: S.stats.ores.slice(), planet: S.planet,
+      avgDiveSec: R.simLog.dives.length ? +(R.simLog.dives.reduce(function (a, b) { return a + 0; }, 0)).toFixed(1) : 0, timeline: R.simLog.tl, perMinute: snaps, diveLog: R.simLog.dives.slice(0, 60), fullCargoRejects: R.simLog.full || 0, note: 'бот = средний «умный» игрок (ASSUMPTION), не реальный человек' };
+    S = oS; R = oR; Wd = oW; SIM = oSim; P = oP;
+  }
+  return res;
+}
+
+// ------------------------------------------------------------------ render
+var skyCache = null, tAcc = 0;
+function drawDrill(g, x, y, a, heat, spin, tier, drilling, scl) {
+  g.save(); g.translate(x, y); g.rotate(a); if (scl) g.scale(scl, scl);
+  var tc = [[200, 200, 212], [120, 210, 255], [160, 255, 245], [255, 130, 255]][tier], hf = heat / 100;
+  var bc = 'rgb(' + Math.round(70 + hf * 150) + ',' + Math.round(86 - hf * 40) + ',' + Math.round(120 - hf * 80) + ')';
+  g.fillStyle = bc; g.beginPath(); g.moveTo(-13, -6); g.lineTo(2, -6); g.lineTo(2, 6); g.lineTo(-13, 6); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(-13, -6, 15, 2.5);
+  g.fillStyle = 'rgb(' + Math.round(255 - hf * 20) + ',' + Math.round(170 - hf * 100) + ',60)'; g.fillRect(-13, -2, 4, 4);
+  g.fillStyle = 'rgb(' + tc[0] + ',' + tc[1] + ',' + tc[2] + ')'; g.beginPath(); g.moveTo(2, -6); g.lineTo(16, 0); g.lineTo(2, 6); g.closePath(); g.fill();
+  g.strokeStyle = 'rgba(20,20,40,.55)'; g.lineWidth = 1.4;
+  for (var i = 0; i < 4; i++) { var t = ((i / 4) + spin * 0.12) % 1; var px = 2 + 14 * t, hw = 6 * (1 - t); g.beginPath(); g.moveTo(px, -hw); g.lineTo(px - 2.5, hw); g.stroke(); }
+  g.fillStyle = 'rgba(160,230,255,.85)'; g.beginPath(); g.arc(-5, 0, 2.6, 0, 6.28); g.fill();
+  if (drilling) { g.globalCompositeOperation = 'lighter'; var gr = g.createRadialGradient(16, 0, 1, 16, 0, 14); gr.addColorStop(0, 'rgba(255,190,90,.6)'); gr.addColorStop(1, 'rgba(255,120,30,0)'); g.fillStyle = gr; g.fillRect(2, -14, 28, 28); }
+  g.restore();
+}
+function drawSurface(g, camY) {
+  var gy = -camY; if (gy <= 0) return;
+  var sk = g.createLinearGradient(0, 0, 0, gy); sk.addColorStop(0, '#16224d'); sk.addColorStop(0.55, '#8a4f7a'); sk.addColorStop(1, '#f09a5c'); g.fillStyle = sk; g.fillRect(0, 0, VW, gy);
+  g.fillStyle = 'rgba(255,255,255,.7)'; for (var i = 0; i < 20; i++) { var sx = hx(i, 3) % VW, sy = hx(i, 9) % Math.max(1, gy * 0.5); g.fillRect(sx, sy, 1.5, 1.5); }
+  g.fillStyle = '#ffe9a8'; g.beginPath(); g.arc(300, gy - 64, 22, 0, 6.28); g.fill();
+  g.fillStyle = '#5a3a6e'; g.beginPath(); g.moveTo(0, gy); for (var x = 0; x <= VW; x += 20) g.lineTo(x, gy - 26 - Math.sin(x * 0.03) * 12 - Math.sin(x * 0.09) * 5); g.lineTo(VW, gy); g.fill();
+  g.save(); g.translate(0, gy);
+  // base buildings
+  var ups = totalUps();
+  g.fillStyle = '#3d2a52'; g.fillRect(24, -38, 66, 38); g.fillStyle = '#6b3fa0'; g.beginPath(); g.moveTo(18, -38); g.lineTo(57, -62); g.lineTo(96, -38); g.fill();
+  g.fillStyle = '#ffd35a'; g.fillRect(36, -26, 12, 12); g.fillRect(62, -26, 12, 12); g.fillStyle = '#e24a3a'; g.fillRect(56, -86, 2, 24); g.fillRect(58, -86, 12, 7);
+  g.fillStyle = '#2a1c38'; g.fillRect(166, -2, 28, 6);
+  g.strokeStyle = '#a6a0b8'; g.lineWidth = 3; g.beginPath(); g.moveTo(160, 0); g.lineTo(172, -46); g.lineTo(188, -46); g.lineTo(200, 0); g.moveTo(172, -46); g.lineTo(220, -50); g.stroke();
+  if (S.up.cargo >= 2 || ups >= 4) { g.fillStyle = '#8c8aa0'; g.fillRect(262, -54, 24, 54); g.fillStyle = '#b0aec4'; g.beginPath(); g.arc(274, -54, 12, Math.PI, 0); g.fill(); }
+  if (S.up.cool >= 2 || ups >= 8) { g.fillStyle = '#2a5a8a'; for (var s = 0; s < 3; s++) { g.save(); g.translate(300 + s * 20, -14); g.rotate(-0.4); g.fillRect(-9, -2, 18, 5); g.restore(); } }
+  if (S.up.magnet >= 1 || ups >= 12) { g.strokeStyle = '#ff6f9a'; g.lineWidth = 2; g.beginPath(); g.moveTo(106, 0); g.lineTo(106, -48); g.stroke(); g.fillStyle = '#ff6f9a'; g.beginPath(); g.arc(106, -50, 3 + Math.sin(R.T * 4) * 0.8, 0, 6.28); g.fill(); }
+  if (S.up.drones >= 1) { g.fillStyle = '#2f6a5a'; g.fillRect(224, -22, 30, 22); g.fillStyle = '#5dffb0'; g.fillRect(232, -12, 14, 12); }
+  g.restore();
+  g.fillStyle = '#5fae3a'; g.fillRect(0, gy, VW, 3);
+}
+function render(dtR) {
+  var g = ctx, d = R.drill, cam = R.cam;
+  var depthF = clamp(d.y / (ROWS * TS), 0, 1);
+  // camera target
+  var ty = R.mode === 'base' ? -(VH * 0.31) : d.y - VH * (R.mode === 'ascend' ? 0.5 : 0.4);
+  ty = Math.max(-(VH * 0.5), Math.min(ty, ROWS * TS - VH + 40));
+  cam.y += (ty - cam.y) * Math.min(1, dtR * (R.mode === 'ascend' ? 14 : 7));
+  var shx = 0, shy = 0; if (R.shake > 0.1) { shx = (Math.random() - 0.5) * R.shake * 1.6; shy = (Math.random() - 0.5) * R.shake * 1.6; R.shake *= Math.pow(0.0005, dtR); }
+  g.setTransform(k, 0, 0, k, 0, 0);
+  var li = layerIdx(Math.max(0, Math.floor((cam.y + VH / 2) / TS))), dk = LAYERS[li].dark;
+  g.fillStyle = 'rgb(' + dk[0] + ',' + dk[1] + ',' + dk[2] + ')'; g.fillRect(0, 0, VW, VH);
+  // back wall pattern
+  g.fillStyle = 'rgba(0,0,0,.18)'; var off = ((-cam.y * 0.6) % 48 + 48) % 48;
+  for (var by = -48 + off; by < VH; by += 48) for (var bx = 0; bx < VW; bx += 48) { var hh = hx(bx, Math.floor((by + cam.y * 0.6) / 48)); g.fillRect(bx + (hh & 31), by + ((hh >> 5) & 31), 14 + (hh & 7), 10); }
+  g.save(); g.translate(shx, shy);
+  drawSurface(g, cam.y);
+  if (Wd) {
+    var c0 = Math.max(0, Math.floor((cam.y - 30) / (CH * TS))), c1 = Math.min(NCH - 1, Math.floor((cam.y + VH + 30) / (CH * TS)));
+    var built = 0;
+    for (var cy = c0; cy <= c1; cy++) {
+      var ch = Wd.chunks[cy] || (Wd.chunks[cy] = genChunk(cy)); if (!ch.canvas) { buildCanvas(ch); built++; }
+      g.drawImage(ch.canvas, 0, cy * CH * TS - cam.y, CW * TS, CH * TS + 0.7);
+      var i, idx, tt = R.T;
+      for (i = 0; i < ch.ores.length; i++) { idx = ch.ores[i]; var ot = ch.t[idx]; if (ot < 10) continue; var ox = (idx % CW) * TS + 6, oy = cy * CH * TS + ((idx / CW) | 0) * TS + 6 - cam.y; if (oy < -10 || oy > VH + 10) continue;
+        var ph = Math.sin(tt * 3 + idx), r = ORE[ot - 10].r; if (ph > 0.6 - r * 0.1) { g.fillStyle = 'rgba(255,255,255,' + (0.5 + ph * 0.4) + ')'; var sz = 2 + r * 0.8; g.fillRect(ox - sz / 2, oy - 0.5, sz, 1); g.fillRect(ox - 0.5, oy - sz / 2, 1, sz); } }
+      for (i = 0; i < ch.lava.length; i++) { idx = ch.lava[i]; if (ch.t[idx] !== LAVA) continue; var lx = (idx % CW) * TS, ly = cy * CH * TS + ((idx / CW) | 0) * TS - cam.y; if (ly < -14 || ly > VH + 14) continue;
+        var p2 = 0.5 + 0.5 * Math.sin(tt * 4 + idx * 1.7); g.fillStyle = 'rgb(255,' + Math.round(80 + p2 * 80) + ',20)'; g.fillRect(lx, ly, TS, TS); g.fillStyle = 'rgba(255,230,120,' + (0.25 + p2 * 0.4) + ')'; g.fillRect(lx + 2 + p2 * 3, ly + 2, 4, 3);
+        g.globalCompositeOperation = 'lighter'; g.fillStyle = 'rgba(255,90,20,.12)'; g.fillRect(lx - 6, ly - 6, TS + 12, TS + 12); g.globalCompositeOperation = 'source-over'; }
+      for (i = 0; i < ch.chests.length; i++) { var cc = ch.chests[i], ci = cc[1] * CW + cc[0]; if (ch.t[ci] !== CHEST) continue; var cx2 = cc[0] * TS, cy2 = cy * CH * TS + cc[1] * TS - cam.y; if (cy2 < -14 || cy2 > VH + 14) continue;
+        var bob = Math.sin(tt * 3) * 1; g.globalCompositeOperation = 'lighter'; var gr = g.createRadialGradient(cx2 + 6, cy2 + 6, 1, cx2 + 6, cy2 + 6, 26); gr.addColorStop(0, 'rgba(255,210,80,' + (0.45 + 0.2 * Math.sin(tt * 4)) + ')'); gr.addColorStop(1, 'rgba(255,210,80,0)'); g.fillStyle = gr; g.fillRect(cx2 - 22, cy2 - 22, 56, 56); g.globalCompositeOperation = 'source-over';
+        g.fillStyle = '#8a5a2a'; g.fillRect(cx2 - 1, cy2 + 2 + bob, 14, 10); g.fillStyle = '#b87a3a'; g.fillRect(cx2 - 1, cy2 + 2 + bob, 14, 4); g.fillStyle = '#ffd23c'; g.fillRect(cx2 + 4, cy2 + 5 + bob, 4, 4); }
+    }
+    // next chunk prebuild (spread cost)
+    var nc = Math.min(NCH - 1, Math.floor((cam.y + VH + 500) / (CH * TS)));
+    if (!built && nc > c1) { var nch = Wd.chunks[nc] || (Wd.chunks[nc] = genChunk(nc)); if (!nch.canvas) buildCanvas(nch); }
+    // cracks
+    if (R.mode === 'dive') for (var a = 0; a < R.act.length; a++) { var A2 = R.act[a], ax = A2[0] * TS, ay = A2[1] * TS - cam.y; g.fillStyle = 'rgba(0,0,0,' + (A2[2] * 0.45) + ')'; g.fillRect(ax, ay, TS, TS); g.strokeStyle = 'rgba(255,230,200,' + (0.2 + A2[2] * 0.5) + ')'; g.lineWidth = 1; g.beginPath(); g.moveTo(ax + 1, ay + 3); g.lineTo(ax + 6, ay + 6); g.lineTo(ax + 4, ay + 11); g.moveTo(ax + 6, ay + 6); g.lineTo(ax + 11, ay + 4); g.stroke(); }
+  }
+  // drones
+  for (var di = 0; di < (R.mode === 'base' ? S.up.drones : R.drones.length); di++) {
+    var dr = R.mode === 'base' ? { x: 232 + (di % 3) * 18 + Math.sin(R.T * 1.5 + di) * 4, y: -34 - ((di / 3) | 0) * 14 + Math.sin(R.T * 2 + di * 2) * 3 } : R.drones[di];
+    g.fillStyle = '#2a3a4a'; g.beginPath(); g.arc(dr.x, dr.y - cam.y, 4.5, 0, 6.28); g.fill(); g.fillStyle = '#5dffb0'; g.beginPath(); g.arc(dr.x, dr.y - cam.y, 2.2, 0, 6.28); g.fill();
+    g.strokeStyle = 'rgba(200,255,230,.7)'; g.lineWidth = 1; var pw = Math.sin(R.T * 40 + di) * 5; g.beginPath(); g.moveTo(dr.x - 7, dr.y - cam.y - 4); g.lineTo(dr.x + 7, dr.y - cam.y - 4 + pw * 0.1); g.stroke();
+  }
+  // drill
+  var tier = Math.min(3, Math.floor(S.up.power / 3));
+  drawDrill(g, d.x, d.y - cam.y, d.a, R.heat, R.spin, tier, R.mode === 'dive' && R.blocked, 1);
+  if (R.mode === 'dive' && R.dashT > 0) { g.globalCompositeOperation = 'lighter'; g.strokeStyle = 'rgba(255,190,90,.6)'; g.lineWidth = 2; for (var q = 0; q < 4; q++) { g.beginPath(); g.moveTo(d.x - Math.cos(d.a) * (16 + q * 10), d.y - cam.y - Math.sin(d.a) * (16 + q * 10) + (q - 1.5) * 4); g.lineTo(d.x - Math.cos(d.a) * (30 + q * 14), d.y - cam.y - Math.sin(d.a) * (30 + q * 14) + (q - 1.5) * 4); g.stroke(); } g.globalCompositeOperation = 'source-over'; }
+  // particles
+  for (var pi = P.length - 1; pi >= 0; pi--) {
+    var p = P[pi]; p.l -= dtR; if (p.l <= 0) { P[pi] = P[P.length - 1]; P.pop(); continue; }
+    var f = p.l / p.m, sy2 = p.y - cam.y;
+    if (p.ty === 4) { var dx = d.x - p.x, dy = d.y - p.y; p.x += dx * Math.min(1, dtR * 14); p.y += dy * Math.min(1, dtR * 14); g.globalCompositeOperation = 'lighter'; g.fillStyle = 'rgba(' + p.col + ',' + f + ')'; g.beginPath(); g.arc(p.x, p.y - cam.y, 3.5 * f + 1, 0, 6.28); g.fill(); g.globalCompositeOperation = 'source-over'; continue; }
+    p.vy += (p.g || 0) * dtR; p.x += p.vx * dtR; p.y += p.vy * dtR;
+    if (p.ty === 0) { g.fillStyle = p.col; g.globalAlpha = Math.min(1, f * 1.5); g.fillRect(p.x - p.sz / 2, p.y - cam.y - p.sz / 2, p.sz, p.sz); g.globalAlpha = 1; }
+    else if (p.ty === 1) { g.globalCompositeOperation = 'lighter'; g.strokeStyle = 'rgba(' + p.col + ',' + f + ')'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(p.x, p.y - cam.y); g.lineTo(p.x - p.vx * 0.04, p.y - cam.y - p.vy * 0.04); g.stroke(); g.globalCompositeOperation = 'source-over'; }
+    else if (p.ty === 2) { g.globalCompositeOperation = 'lighter'; g.strokeStyle = 'rgba(' + p.col + ',' + f * 0.7 + ')'; g.lineWidth = 2; g.beginPath(); g.arc(p.x, p.y - cam.y, p.sz * (1 - f) + 2, 0, 6.28); g.stroke(); g.globalCompositeOperation = 'source-over'; }
+    else if (p.ty === 3) { g.font = '800 ' + p.sz + 'px system-ui'; g.textAlign = 'center'; g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,' + Math.min(1, f * 1.4) + ')'; g.globalAlpha = Math.min(1, f * 1.6); g.strokeText(p.txt, p.x, sy2); g.fillStyle = p.col; g.fillText(p.txt, p.x, sy2); g.globalAlpha = 1; }
+    else if (p.ty === 5) { p.vy += 200 * dtR; g.fillStyle = '#ffd23c'; g.beginPath(); g.arc(p.x, p.y - cam.y, 3, 0, 6.28); g.fill(); }
+  }
+  g.restore();
+  // darkness / vignette
+  var sx = d.x, sy = d.y - cam.y, dark = 0.1 + 0.5 * depthF + (R.mode === 'base' ? -0.1 : 0);
+  var vg = g.createRadialGradient(sx, sy, 90, sx, sy, 440); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(6,2,12,' + Math.max(0.05, dark + 0.25) + ')'); g.fillStyle = vg; g.fillRect(0, 0, VW, VH);
+  if (R.heat > 55) { var ha = (R.heat - 55) / 45 * (0.35 + 0.15 * Math.sin(R.T * 8)); var hg = g.createRadialGradient(VW / 2, VH / 2, 160, VW / 2, VH / 2, 420); hg.addColorStop(0, 'rgba(255,40,20,0)'); hg.addColorStop(1, 'rgba(255,40,20,' + ha + ')'); g.fillStyle = hg; g.fillRect(0, 0, VW, VH); }
+  if (R.flash > 0.01) { g.fillStyle = 'rgba(' + R.flashC + ',' + R.flash + ')'; g.fillRect(0, 0, VW, VH); R.flash *= Math.pow(0.002, dtR); }
+  // steering marker
+  if (R.mode === 'dive' && R.input.down && !R.input.bot) { g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1.5; g.beginPath(); g.arc(R.input.sx, R.input.sy, 14, 0, 6.28); g.stroke(); g.beginPath(); g.moveTo(sx, sy); g.lineTo(R.input.sx, R.input.sy); g.setLineDash([3, 5]); g.stroke(); g.setLineDash([]); }
+  // layer label banner
+  if (R.mode === 'dive') { var rowNow = Math.floor(d.y / TS); var L = LAYERS[layerIdx(Math.max(0, rowNow))]; g.font = '700 10px system-ui'; g.textAlign = 'right'; g.fillStyle = 'rgba(255,255,255,.5)'; g.fillText(L.n.toUpperCase(), VW - 10, 66); }
+}
+function updateHud() {
+  var hc = $('hcoins'); hc.innerHTML = '<i class="c"></i>' + K(dispCoins);
+  var row = Math.max(0, Math.floor(R.drill.y / TS)); $('hdepth').textContent = R.mode === 'dive' || R.mode === 'ascend' ? row + ' м' : '';
+  $('bf').firstChild.style.width = clamp(R.fuel / upVal('fuel') * 100, 0, 100) + '%';
+  $('bh').firstChild.style.width = R.heat + '%';
+  var cap = cargoCap(); $('bc').firstChild.style.width = clamp(R.cargo.count / cap * 100, 0, 100) + '%'; $('bc').lastChild.textContent = 'ТРЮМ ' + R.cargo.count + '/' + cap;
+  var ds = $('dash'); if (S.up.dash) { ds.style.display = 'block'; ds.className = R.dashCd > 0 ? 'cd' : ''; ds.textContent = R.dashCd > 0 ? Math.ceil(R.dashCd) + 'с' : 'РЫВОК'; }
+  $('ascend').style.display = R.mode === 'dive' ? 'block' : 'none';
+}
+
+// ------------------------------------------------------------------ input
+function toLocal(e) { var r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * VW, (e.clientY - r.top) / r.height * VH]; }
+var lastDown = 0;
+function doDash() {
+  if (R.mode !== 'dive' || !S.up.dash || R.dashCd > 0 || R.fuel < 4) return;
+  R.dashT = 0.8; R.dashCd = 5; R.fuel -= 3; T('action', { kind: 'dash', count: 1 }); shake(6); blip(180, 0.35, 'sawtooth', 0.15, 600); vibe(40); flashScreen('255,170,60', 0.18);
+}
+function wire() {
+  cv.addEventListener('pointerdown', function (e) {
+    audioInit(); if (AC && AC.state === 'suspended') AC.resume();
+    if (R.mode !== 'dive' || R.paused) return; e.preventDefault();
+    try { cv.setPointerCapture(e.pointerId); } catch (er) {}
+    var p = toLocal(e); R.input.down = true; R.input.bot = false; R.input.sx = p[0]; R.input.sy = p[1];
+    firstAction('steer'); steerAgg++; $('hint').style.display = 'none';
+    var n = performance.now(); if (n - lastDown < 300) doDash(); lastDown = n;
+  });
+  cv.addEventListener('pointermove', function (e) { if (!R.input.down) return; var p = toLocal(e); R.input.sx = p[0]; R.input.sy = p[1]; });
+  var up = function () { R.input.down = false; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('lostpointercapture', up);
+  cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  $('go').addEventListener('click', function () { firstAction('start_dive'); startDive(); });
+  $('ascend').addEventListener('click', function () { beginAscend('manual'); });
+  $('dash').addEventListener('click', doDash);
+  $('mute').addEventListener('click', function () { S.muted = !S.muted; saveState(); ui.toast(S.muted ? 'Звук выкл' : 'Звук вкл'); });
+  $('menu').addEventListener('click', function () { modal('<h3>Пауза</h3>', [{ t: 'Продолжить', pri: 1, f: function () { closeModal(); } }, { t: 'Закончить (опрос)', f: function () { showSurvey(); } }]); });
+  $('modal').addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-mb]'); if (!b) return; var btn = modal.btns[+b.getAttribute('data-mb')]; if (btn && btn.f) { var r = btn.f(); if (r === false) return; } });
+  $('tabs').addEventListener('click', function (e) { var b = e.target.closest('[data-tab]'); if (!b) return; S.tab = b.getAttribute('data-tab'); renderSheet(); $('list').scrollTop = 0; });
+  $('list').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    var id = b.getAttribute('data-buy'), act = b.getAttribute('data-act');
+    if (id) { if (b.classList.contains('done')) return; if (id.indexOf('gate') === 0) { if (!buyGate(+id.slice(4))) { ui.toast(S.coins < GATES[+id.slice(4)].cost ? 'Не хватает монет' : 'Не выполнены условия', '#ff8a8a'); } } else if (!buy(id)) ui.toast('Не хватает монет', '#ff8a8a'); }
+    else if (b.getAttribute('data-planet')) newPlanet();
+    else if (act === 'mute') { S.muted = !S.muted; saveState(); renderSheet(); }
+    else if (act === 'quit') showSurvey();
+    else if (act === 'reset') { if (b.getAttribute('data-arm')) resetProgress(); else { b.setAttribute('data-arm', '1'); b.textContent = 'ТОЧНО?'; b.classList.add('can'); setTimeout(function () { b.removeAttribute('data-arm'); if (b.isConnected) { b.textContent = 'СБРОС'; b.classList.remove('can'); } }, 3000); } }
+  });
+  addEventListener('pagehide', function () { flushAgg(); saveState(); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) { flushAgg(); saveState(); } });
+}
+function resize() {
+  var iw = innerWidth, ih = innerHeight, s = iw / VW, vh = ih / s;
+  if (vh > 800) { vh = 800; s = Math.min(s, ih / 800); } else if (vh < 560) { vh = 560; s = ih / 560; }
+  VH = Math.round(vh); app.style.height = VH + 'px'; app.style.transform = 'scale(' + s + ')'; app.style.left = Math.round((iw - VW * s) / 2) + 'px'; app.style.top = Math.round((ih - VH * s) / 2) + 'px';
+  var dpr = Math.min(2, window.devicePixelRatio || 1); k = s * dpr; cv.width = Math.round(VW * k); cv.height = Math.round(VH * k); k = cv.width / VW;
+}
+
+// ------------------------------------------------------------------ main loop
+var lastT = 0, cpu = [], frames = [], perfOn = true, drawOn = true;
+function frame(t) {
+  requestAnimationFrame(frame);
+  var dtR = Math.min(0.05, (t - lastT) / 1000 || 0.016); if (lastT) frames.push(t - lastT); if (frames.length > 600) frames.shift(); lastT = t;
+  var c0 = performance.now();
+  if (!R.paused) { if (R.botOn) botTick(dtR); update(dtR); }
+  if (R.paused) { /* modal open */ }
+  dispCoins += (S.coins - dispCoins) * Math.min(1, dtR * 8); if (Math.abs(S.coins - dispCoins) < 0.5) dispCoins = S.coins;
+  if (drawOn) render(dtR);
+  audioTick(); cpu.push(performance.now() - c0); if (cpu.length > 600) cpu.shift();
+  aggT += dtR; if (aggT >= 10) { aggT = 0; flushAgg(); }
+  actT += dtR; if (actT >= 0.4) { actT = 0; updateHud(); updateAfford(); if (R.mode === 'base') { $('coins').innerHTML = '<i class="c"></i>' + K(dispCoins) + ' монет'; } }
+  if (!promptShown && nowMs() >= 600000 && !R.paused) showContinuePrompt();
+  if (R.saveT === undefined) R.saveT = 0; R.saveT += dtR; if (R.saveT > 6) { R.saveT = 0; saveState(); }
+}
+function offlineGain() {
+  if (PREVIEW || !S.up.drones || !S.lastSeen) return;
+  var el = Math.min(7200, (Date.now() - S.lastSeen) / 1000); if (el < 90) return;
+  var amt = Math.floor(el * droneRate() * 0.5); if (amt <= 0) return;
+  S.coins += amt; S.stats.totalCoins += amt; gain('coins', 'auto', amt);
+  setTimeout(function () { modal('<h3>Пока вас не было</h3><p>Дроны копали ' + Math.round(el / 60) + ' мин (лимит 2 ч, 50%)</p><p style="font-size:22px;font-weight:800"><i class="c"></i>+' + K(amt) + '</p>', [{ t: 'Забрать', pri: 1, f: function () { closeModal(); } }]); }, 300);
+}
+function init() {
+  app = $('app'); cv = $('c'); ctx = cv.getContext('2d'); resize(); addEventListener('resize', resize); wire();
+  dispCoins = S.coins; offlineGain(); renderSheet(); $('last').textContent = lastLine(); R.cam.y = -(VH * 0.31); T('action', { kind: 'load', count: 1 }); if (S.dives > 0) unlock('feature', 'continue_save', null);
+  unlock('area', 'surface', null);
+  requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------------ QA hook
+function perf() {
+  var a = frames.slice(), n = a.length; if (!n) return {};
+  var sum = a.reduce(function (x, y) { return x + y; }, 0), s = a.slice().sort(function (x, y) { return x - y; });
+  var cs = cpu.slice().sort(function (x, y) { return x - y; }), cn = cs.length || 1; return { cpuAvgMs: +(cs.reduce(function (x, y) { return x + y; }, 0) / cn).toFixed(2), cpuP95Ms: +(cs[Math.floor(cn * 0.95)] || 0).toFixed(2), cpuMaxMs: +(cs[cn - 1] || 0).toFixed(1), frames: n, avgMs: +(sum / n).toFixed(2), fps: +(1000 / (sum / n)).toFixed(1), p95Ms: +s[Math.floor(n * 0.95)].toFixed(1), maxMs: +s[n - 1].toFixed(1) };
+}
+window.__game = {
+  state: function () { return { mode: R.mode, coins: Math.floor(S.coins), up: S.up, gates: S.gates, deepest: S.deepest, dives: S.dives, fuel: +R.fuel.toFixed(1), heat: +R.heat.toFixed(1), cargo: R.cargo, drill: { x: +R.drill.x.toFixed(1), y: +R.drill.y.toFixed(1), a: +R.drill.a.toFixed(2) }, depthRow: Math.floor(R.drill.y / TS), tiles: R.tiles, collected: S.collected, flags: S.flags, planet: S.planet, droneRate: droneRate(), diveT: +R.diveT.toFixed(1), preview: PREVIEW, paused: R.paused, cam: R.cam.y }; },
+  reset: resetProgress,
+  sim: simulate,
+  bot: function (on) { R.botOn = on !== false; R.input.bot = R.botOn; return R.botOn; },
+  perf: perf,
+  importState: function (o) { S = Object.assign(newState(), o); S.up = Object.assign(newState().up, o.up); R = newR(); Wd = null; ui.sheetShow(true); ui.hudShow(false); renderSheet(); },
+  teleport: function (row) { if (R.mode !== 'dive') return; for (var r = Math.floor(R.drill.y / TS); r < row; r += 2) R.trail.push({ x: R.drill.x, y: r * TS }); R.drill.y = row * TS; R.maxRow = Math.max(R.maxRow, row); },
+  give: function (n) { S.coins += n; renderSheet(); },
+  ff: function (sec) { clockOff += sec * 1000; return nowMs(); },
+  prompt: function () { promptShown = false; showContinuePrompt(); },
+  survey: showSurvey,
+  startDive: startDive, ascend: function () { beginAscend('manual'); }, buy: buy, buyGate: buyGate,
+  setDraw: function (v) { drawOn = v; },
+  analytics: function () { return window.StudioAnalytics ? StudioAnalytics.all('drill-pilot') : []; },
+  tileAt: tileAt, constants: { TS: TS, CW: CW, ROWS: ROWS }
+};
+init();
+})();
+</script>
+</body>
+</html>
