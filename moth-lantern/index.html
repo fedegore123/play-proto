@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Moth Lantern</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#05030a;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;touch-action:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="../shared/analytics.js"></script>
+<script>
+(function () {
+'use strict';
+var A = window.StudioAnalytics || { init: function () {}, track: function () {} };
+A.init('moth-lantern');
+
+// ------------------------------------------------------------------ constants
+var VW = 360, VH = 648, C = 18, COLS = 20, ROWS = 36;
+var VMAX = 135, LIGHT_R = 170, WEB_R = 13, WEB_SPEED = 70, SPIDER_SPEED = 46, SPIDER_SIGHT = 230, LANTERN_R = 34;
+var FAN_FORCE = 1100;
+var canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+var scale = 1, dpr = 1;
+var qs = new URLSearchParams(location.search);
+
+// ------------------------------------------------------------------ levels
+// rects in cells [x0,y0,x1,y1] inclusive. positions in cells (floats allowed).
+var LEVELS = [
+ { name: 'Тропа', hint: 'Коснись экрана и води светом. Рой летит за ним', N: 40,
+   carve: [[3, 26, 16, 34], [3, 14, 12, 27], [6, 3, 16, 15]], start: [8, 31],
+   lanterns: [{ c: 11, r: 5, K: 10 }], webs: [], fans: [], spiders: [] },
+ { name: 'Паутина', hint: 'Паутина ловит быстрых мотыльков. Води медленно', N: 40,
+   carve: [[7, 3, 12, 34]], start: [9.5, 32],
+   lanterns: [{ c: 9.5, r: 4.5, K: 12 }],
+   webs: [[8, 26], [10.5, 26], [9, 20], [11.5, 20], [8, 14], [10, 14], [11.8, 9]], fans: [], spiders: [] },
+ { name: 'Ветер', hint: 'Ветер дует 2 с и стихает на 2 с. Жди паузы', N: 40,
+   carve: [[6, 26, 13, 34], [3, 15, 16, 25], [6, 3, 13, 14]], start: [9.5, 32],
+   lanterns: [{ c: 9.5, r: 4.5, K: 14 }], webs: [],
+   fans: [{ x0: 3, y0: 15, x1: 16, y1: 25, dx: 1, dy: 0 }], spiders: [] },
+ { name: 'Два фонаря', hint: 'Два фонаря по 15. Зажги один, остальных веди ко второму', N: 40,
+   carve: [[8, 22, 12, 34], [3, 19, 16, 24], [2, 5, 6, 21], [13, 5, 17, 21]], start: [10, 32],
+   lanterns: [{ c: 4, r: 6.5, K: 15 }, { c: 15, r: 6.5, K: 15 }], webs: [], fans: [], spiders: [] },
+ { name: 'Паук', hint: 'Паук идёт на свет. Обходи его. Отпусти палец: он потеряет след', N: 45,
+   carve: [[7, 31, 12, 34], [3, 10, 16, 30], [7, 3, 12, 11]], solid: [[6, 17, 8, 21], [11, 17, 13, 21]], start: [9.5, 32.5],
+   lanterns: [{ c: 9.5, r: 4.5, K: 14 }], webs: [], fans: [], spiders: [[9.5, 17]] },
+ { name: 'Новая пещера', hint: 'Случайная пещера. Кнопка внизу даёт новую', N: 50, proc: true }
+];
+
+// ------------------------------------------------------------------ rng / generator
+function mulberry(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function idx(c, r) { return r * COLS + c; }
+function wideOf(g) {
+  var w = new Uint8Array(COLS * ROWS);
+  for (var r = 1; r < ROWS - 1; r++) for (var c = 1; c < COLS - 1; c++)
+    if (!g[idx(c, r)] && !g[idx(c - 1, r)] && !g[idx(c + 1, r)] && !g[idx(c, r - 1)] && !g[idx(c, r + 1)]) w[idx(c, r)] = 1;
+  return w;
+}
+function floodDist(w, sc, sr) {
+  var d = new Int16Array(COLS * ROWS).fill(-1), q = [idx(sc, sr)]; d[q[0]] = 0;
+  for (var h = 0; h < q.length; h++) {
+    var i = q[h], c = i % COLS, r = (i / COLS) | 0;
+    var nb = [[c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]];
+    for (var k = 0; k < 4; k++) { var j = idx(nb[k][0], nb[k][1]); if (w[j] && d[j] < 0) { d[j] = d[i] + 1; q.push(j); } }
+  }
+  return d;
+}
+function genCave(seed) {
+  for (var att = 0; att < 60; att++) {
+    var rng = mulberry(seed + att * 7919);
+    var g = new Uint8Array(COLS * ROWS).fill(1);
+    for (var r = 2; r < ROWS - 2; r++) for (var c = 1; c < COLS - 1; c++) g[idx(c, r)] = rng() < 0.42 ? 1 : 0;
+    for (var it = 0; it < 4; it++) {
+      var n = new Uint8Array(g);
+      for (r = 1; r < ROWS - 1; r++) for (c = 1; c < COLS - 1; c++) {
+        var cnt = 0; for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) if ((dx || dy) && g[idx(c + dx, r + dy)]) cnt++;
+        n[idx(c, r)] = cnt >= 5 ? 1 : cnt <= 3 ? 0 : g[idx(c, r)];
+      }
+      g = n;
+    }
+    for (r = 31; r <= 34; r++) for (c = 7; c <= 12; c++) g[idx(c, r)] = 0;
+    for (var i = 0; i < COLS; i++) { g[idx(i, 0)] = g[idx(i, ROWS - 1)] = 1; }
+    for (i = 0; i < ROWS; i++) { g[idx(0, i)] = g[idx(COLS - 1, i)] = 1; }
+    var w = wideOf(g), d = floodDist(w, 9, 32);
+    var cand = [], tot = 0, mx = 0;
+    for (i = 0; i < d.length; i++) if (d[i] >= 0) { tot++; if (d[i] > mx) mx = d[i]; cand.push(i); }
+    if (tot < 130 || mx < 24) continue;
+    cand.sort(function (a, b) { return d[b] - d[a]; });
+    var nL = rng() < 0.35 ? 3 : 2, lan = [];
+    for (i = 0; i < cand.length && lan.length < nL; i++) {
+      var cc = cand[i] % COLS, rr = (cand[i] / COLS) | 0, ok = d[cand[i]] >= 18;
+      for (var k = 0; k < lan.length; k++) if (Math.hypot(lan[k].c - cc, lan[k].r - rr) < 8) ok = false;
+      if (ok) lan.push({ c: cc, r: rr, K: 0 });
+    }
+    if (lan.length < nL) continue;
+    var Ks = nL === 2 ? [14, 16] : [10, 10, 12];
+    for (k = 0; k < nL; k++) lan[k].K = Ks[k];
+    function far(cc, rr, lim) { for (var k = 0; k < lan.length; k++) if (Math.hypot(lan[k].c - cc, lan[k].r - rr) < lim) return false; return Math.hypot(cc - 9.5, rr - 32) > 7; }
+    var pool = cand.filter(function (j) { return d[j] >= 6 && far(j % COLS, (j / COLS) | 0, 4); });
+    for (i = pool.length - 1; i > 0; i--) { var jj = (rng() * (i + 1)) | 0, tmp = pool[i]; pool[i] = pool[jj]; pool[jj] = tmp; }
+    var hz = { webs: [], fans: [], spiders: [] }, placed = [], spD = 0;
+    function spaced(cc, rr) { for (var k = 0; k < placed.length; k++) if (Math.hypot(placed[k][0] - cc, placed[k][1] - rr) < 4) return false; return true; }
+    function bypassOk(w0, sc, sr, lans) { var w2 = new Uint8Array(w0); for (var r = 0; r < ROWS; r++) for (var c = 0; c < COLS; c++) if (Math.hypot(c - sc, r - sr) < 3.5) w2[idx(c, r)] = 0; var d2 = floodDist(w2, 9, 32); for (var k = 0; k < lans.length; k++) if (d2[idx(lans[k].c, lans[k].r)] < 0) return false; return true; }
+    var want = ['spider', 'web', 'web', 'web'], extra = rng() < 0.5 ? ['fan'] : (rng() < 0.5 ? ['web'] : []);
+    want = want.concat(extra);
+    for (var wI = 0; wI < want.length; wI++) {
+      for (var pI = 0; pI < pool.length; pI++) {
+        var pc = pool[pI] % COLS, pr = (pool[pI] / COLS) | 0;
+        if (!spaced(pc, pr)) continue;
+        if (want[wI] === 'spider' && (d[pool[pI]] < 16 || !bypassOk(w, pc, pr, lan))) continue;
+        if (want[wI] === 'spider' && !far(pc, pr, 10)) continue;
+        if (want[wI] !== 'spider' && hz.spiders.length && (Math.hypot(pc - hz.spiders[0][0], pr - hz.spiders[0][1]) < 9 || d[pool[pI]] > spD - 8)) continue;
+        placed.push([pc, pr]);
+        if (want[wI] === 'spider') { hz.spiders.push([pc + 0.5, pr + 0.5]); spD = d[pool[pI]]; }
+        else if (want[wI] === 'web') hz.webs.push([pc + 0.5, pr + 0.5]);
+        else { var dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]], dd = dirs[(rng() * 4) | 0]; hz.fans.push({ x0: pc - 1, y0: pr - 1, x1: pc + 1, y1: pr + 1, dx: dd[0], dy: dd[1] }); }
+        break;
+      }
+    }
+    if (!hz.spiders.length || hz.webs.length < 2) continue;
+    return { grid: g, start: [9.5, 32.5], lanterns: lan, webs: hz.webs, fans: hz.fans, spiders: hz.spiders, seed: seed + att * 7919 };
+  }
+  // fallback: open arena
+  var g2 = new Uint8Array(COLS * ROWS).fill(1);
+  for (var r2 = 3; r2 < 34; r2++) for (var c2 = 2; c2 < 18; c2++) g2[idx(c2, r2)] = 0;
+  return { grid: g2, start: [9.5, 32.5], lanterns: [{ c: 5, r: 5, K: 14 }, { c: 14, r: 5, K: 16 }], webs: [[9.5, 18]], fans: [], spiders: [[9.5, 12]], seed: seed, fallback: true };
+}
+
+// ------------------------------------------------------------------ state
+var grid = new Uint8Array(COLS * ROWS), wide = new Uint8Array(COLS * ROWS);
+var lvIndex = 0, lv = null, caveSeed = (qs.get('seed') | 0) || 1234;
+var moths = [], lanterns = [], webs = [], fans = [], spiders = [], parts = [];
+var light = { active: false, x: 0, y: 0, a: 0 };
+var status = 'playing', endTimer = 0, time = 0, winFx = 0, flash = 0, shake = 0;
+var startN = 0, lost = { web: 0, spider: 0, scatter: 0 }, releases = 0, firstAction = false, attempts = {}, stats = { levelTime: 0 };
+var bot = { on: false };
+var hintT = 0, buttons = [], dpr2 = 1;
+var perf = { fps: 60, upd: 0, rend: 0, frames: 0, t0: 0 };
+
+function solidAt(x, y) { var c = (x / C) | 0, r = (y / C) | 0; if (x < 0 || y < 0 || c >= COLS || r >= ROWS) return true; return grid[r * COLS + c] === 1; }
+function los(x0, y0, x1, y1) { var dx = x1 - x0, dy = y1 - y0, n = Math.ceil(Math.hypot(dx, dy) / 5); for (var i = 1; i < n; i++) if (solidAt(x0 + dx * i / n, y0 + dy * i / n)) return false; return true; }
+
+function loadLevel(i, seedOverride, raw) {
+  setupLevel(i, seedOverride);
+  if (LEVELS[lvIndex].proc && !raw && !bot.on) {
+    // generator solvability filter: keep only caves the scripted bot can win (up to 12 tries)
+    for (var k = 0; k < 12; k++) { var ok = botSim(90); if (ok) break; caveSeed += 1; setupLevel(lvIndex); }
+    setupLevel(lvIndex);
+  }
+  attempts[lvIndex] = (attempts[lvIndex] || 0) + 1;
+  A.track('level_start', { level: lvIndex, attempt: attempts[lvIndex], seed: LEVELS[lvIndex].proc ? caveSeed : undefined });
+  return state();
+}
+function setupLevel(i, seedOverride) {
+  lvIndex = Math.max(0, Math.min(LEVELS.length - 1, i | 0));
+  var d = LEVELS[lvIndex];
+  if (d.proc) {
+    if (seedOverride != null) caveSeed = seedOverride;
+    lv = genCave(caveSeed); lv.N = d.N; lv.name = d.name; lv.hint = d.hint;
+    grid.set(lv.grid);
+  } else {
+    lv = d; grid.fill(1);
+    d.carve.forEach(function (r) { for (var y = r[1]; y <= r[3]; y++) for (var x = r[0]; x <= r[2]; x++) grid[idx(x, y)] = 0; });
+    (d.solid || []).forEach(function (r) { for (var y = r[1]; y <= r[3]; y++) for (var x = r[0]; x <= r[2]; x++) grid[idx(x, y)] = 1; });
+  }
+  wide = wideOf(grid);
+  buildCave();
+  resetRun();
+}
+function resetRun() {
+  moths = []; parts = []; lost = { web: 0, spider: 0, scatter: 0 }; releases = 0; firstAction = false;
+  status = 'playing'; endTimer = 0; time = 0; winFx = 0; flash = 0; shake = 0; hintT = 0; light.active = false; light.a = 0;
+  lanterns = lv.lanterns.map(function (l) { return { x: l.c * C, y: l.r * C, K: l.K, t: 0, lit: false, glow: 0, count: 0, orb: [] }; });
+  webs = lv.webs.map(function (w) { return { x: w[0] * C, y: w[1] * C, caught: 0, pulse: 0 }; });
+  fans = lv.fans.map(function (f) { return { x0: f.x0 * C, y0: f.y0 * C, x1: (f.x1 + 1) * C, y1: (f.y1 + 1) * C, dx: f.dx, dy: f.dy, on: false, parts: [] }; });
+  spiders = lv.spiders.map(function (s) { return { x: s[0] * C, y: s[1] * C, hx: s[0] * C, hy: s[1] * C, seen: 0, lx: null, ly: null, eatCd: 0, ph: 0 }; });
+  var sx = lv.start[0] * C, sy = lv.start[1] * C;
+  for (var i = 0; i < lv.N; i++) {
+    var a = Math.random() * 6.283, rr = Math.sqrt(Math.random()) * 26;
+    var x = sx + Math.cos(a) * rr, y = sy + Math.sin(a) * rr; if (solidAt(x, y)) { x = sx; y = sy; }
+    moths.push({ x: x, y: y, vx: 0, vy: 0, st: 0, ang: Math.random() * 6.283, lt: 0, ph: Math.random() * 6.283, sw: Math.random() < 0.5 ? 1 : -1, tr: [], trT: 0, fade: 0, oa: 0, or: 0, os: 0 });
+  }
+  startN = lv.N; stats.levelTime = 0;
+  bot.t = 0; bot.wait = 0;
+}
+function restartLevel() { if (status === 'playing' || true) { A.track('restart', { level: lvIndex, timeMs: Math.round(time * 1000) }); sessionEndLevelIfPlaying(); loadLevel(lvIndex); } return state(); }
+function sessionEndLevelIfPlaying() {}
+function nextLevel() { if (lvIndex >= LEVELS.length - 1) { caveSeed += 1; return loadLevel(lvIndex); } return loadLevel(lvIndex + 1); }
+function newCave() { caveSeed += 1; return loadLevel(LEVELS.length - 1); }
+
+function aliveFree() { var n = 0; for (var i = 0; i < moths.length; i++) if (moths[i].st === 0) n++; return n; }
+function survivors() { var n = 0; for (var i = 0; i < moths.length; i++) if (moths[i].st === 0 || moths[i].st === 2) n++; return n; }
+function remainingK() { var k = 0; lanterns.forEach(function (l) { if (!l.lit) k += l.K; }); return k; }
+function state() {
+  return { level: lvIndex, name: lv && lv.name, status: status, time: +time.toFixed(2), free: aliveFree(), survivors: survivors(), start: startN, lost: { web: lost.web, spider: lost.spider, scatter: lost.scatter },
+    lit: lanterns.filter(function (l) { return l.lit; }).length, lanterns: lanterns.length, stars: status === 'won' ? starsNow() : 0, seed: LEVELS[lvIndex].proc ? caveSeed : undefined, fallback: !!(lv && lv.fallback) };
+}
+function starsNow() { var f = survivors() / startN; return f >= 0.8 ? 3 : f >= 0.6 ? 2 : 1; }
+
+function endLevel(won, reason) {
+  if (status !== 'playing') return;
+  status = won ? 'won' : 'lost'; endTimer = 0;
+  var payload = { level: lvIndex, timeMs: Math.round(time * 1000), attempt: attempts[lvIndex], survivors: survivors(), lostWeb: lost.web, lostSpider: lost.spider, lostScatter: lost.scatter, releases: releases };
+  if (won) { payload.stars = starsNow(); A.track('level_complete', payload); flash = 1; }
+  else { payload.reason = reason || 'swarm_dead'; A.track('level_fail', payload); }
+}
+
+// ------------------------------------------------------------------ audio
+var AC = null, hum = null, humG = null;
+function audioInit() {
+  if (AC || bot.on) return;
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    humG = AC.createGain(); humG.gain.value = 0; humG.connect(AC.destination);
+    var f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 400; f.connect(humG);
+    [90, 135.7].forEach(function (fr, i) { var o = AC.createOscillator(); o.type = i ? 'triangle' : 'sawtooth'; o.frequency.value = fr; o.connect(f); o.start(); });
+  } catch (e) { AC = null; }
+}
+function chime() {
+  if (!AC) return;
+  try { [880, 1318, 1760].forEach(function (fr, i) { var o = AC.createOscillator(), g = AC.createGain(); o.type = 'sine'; o.frequency.value = fr; g.gain.setValueAtTime(0.0001, AC.currentTime); g.gain.exponentialRampToValueAtTime(0.08 / (i + 1), AC.currentTime + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, AC.currentTime + 1.2); o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime + 1.3); }); } catch (e) {}
+}
+function audioFrame() { if (!AC || !humG) return; var n = aliveFree() / Math.max(1, startN); humG.gain.setTargetAtTime(status === 'playing' ? 0.012 + 0.04 * n * (light.active ? 1 : 0.5) : 0, AC.currentTime, 0.2); }
+
+// ------------------------------------------------------------------ particles
+function spark(x, y, n, col, sp, life) {
+  for (var i = 0; i < n; i++) { var a = Math.random() * 6.283, s = Math.random() * sp; parts.push({ x: x, y: y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: life * (0.5 + Math.random() * 0.5), max: life, col: col, g: 0 }); }
+}
+function killMoth(m, why) { m.st = 3; m.fade = 1; lost[why]++; spark(m.x, m.y, 5, why === 'spider' ? '255,70,60' : why === 'web' ? '200,200,255' : '255,180,60', 40, 0.6); }
+
+// ------------------------------------------------------------------ simulation
+var HC = 24, hHead = new Int16Array(Math.ceil(VW / HC) * Math.ceil(VH / HC) + 8), hNext = new Int16Array(128), HCOLS = Math.ceil(VW / HC), HROWS = Math.ceil(VH / HC);
+function update(dt) {
+  if (bot.on) botControl(dt);
+  time += dt; hintT += dt;
+  light.a += ((light.active ? 1 : 0) - light.a) * Math.min(1, dt * 12);
+  if (status === 'playing') { stats.levelTime += dt; simMoths(dt); simHazards(dt); simLanterns(dt);
+    if (aliveFree() < remainingK()) endLevel(false, 'swarm_dead');
+  } else {
+    endTimer += dt;
+    if (status === 'won') { winFx = Math.min(1, winFx + dt * 0.7); for (var i = 0; i < moths.length; i++) if (moths[i].st === 0) { var m = moths[i]; m.vx *= 0.98; m.vy *= 0.98; } }
+    simMoths(dt, true);
+  }
+  for (var q = parts.length - 1; q >= 0; q--) { var p = parts[q]; p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.g * dt; p.vx *= 0.98; p.vy *= 0.98; if (p.life <= 0) parts.splice(q, 1); }
+  flash = Math.max(0, flash - dt * 1.2); shake = Math.max(0, shake - dt * 3);
+  if (status === 'playing' && lanterns.length && lanterns.every(function (l) { return l.lit; })) { /* handled in simLanterns */ }
+}
+
+function simMoths(dt, passive) {
+  var n = moths.length, i, j, m;
+  if (hNext.length < n) hNext = new Int16Array(n + 16);
+  hHead.fill(-1);
+  for (i = 0; i < n; i++) { m = moths[i]; if (m.st !== 0) continue; var cx = Math.min(HCOLS - 1, Math.max(0, (m.x / HC) | 0)), cy = Math.min(HROWS - 1, Math.max(0, (m.y / HC) | 0)); m.hc = cy * HCOLS + cx; hNext[i] = hHead[m.hc]; hHead[m.hc] = i; }
+  var lightOn = light.active && !passive;
+  for (i = 0; i < n; i++) {
+    m = moths[i];
+    if (m.st === 3) { m.fade -= dt * 1.5; continue; }
+    if (m.st === 1) { m.ph += dt * 6; continue; }
+    if (m.st === 2) { var L = m.lan; m.oa += m.os * dt; var tx = L.x + Math.cos(m.oa) * m.or, ty = L.y + Math.sin(m.oa) * m.or * 0.8; m.x += (tx - m.x) * Math.min(1, dt * 8); m.y += (ty - m.y) * Math.min(1, dt * 8); pushTrail(m, dt); continue; }
+    var ax = 0, ay = 0, avx = 0, avy = 0, na = 0, ccx = m.hc % HCOLS, ccy = (m.hc / HCOLS) | 0;
+    for (var oy = -1; oy <= 1; oy++) for (var ox = -1; ox <= 1; ox++) {
+      var gx = ccx + ox, gy = ccy + oy; if (gx < 0 || gy < 0 || gx >= HCOLS || gy >= HROWS) continue;
+      for (j = hHead[gy * HCOLS + gx]; j >= 0; j = hNext[j]) {
+        if (j === i) continue; var o = moths[j], dx = m.x - o.x, dy = m.y - o.y, d2 = dx * dx + dy * dy;
+        if (d2 < 256 && d2 > 0.01) { var d = Math.sqrt(d2), f = (16 - d) / 16 * 320; ax += dx / d * f; ay += dy / d * f; }
+        if (d2 < 784) { avx += o.vx; avy += o.vy; na++; }
+      }
+    }
+    if (na) { ax += (avx / na - m.vx) * 1.5; ay += (avy / na - m.vy) * 1.5; }
+    var rate = 2;
+    var dxl = light.x - m.x, dyl = light.y - m.y, dl = Math.hypot(dxl, dyl), dvx, dvy;
+    if (lightOn && dl < LIGHT_R) {
+      var ux = dxl / (dl || 1), uy = dyl / (dl || 1), sp = Math.min(VMAX, 2.8 * dl), sw = Math.min(34, dl * 0.7) * m.sw;
+      dvx = ux * sp - uy * sw; dvy = uy * sp + ux * sw; rate = 5; m.lt = Math.max(0, m.lt - dt * 2);
+    } else {
+      m.ang += (Math.random() - 0.5) * dt * 10; var ws = lightOn ? 34 : 20; dvx = Math.cos(m.ang) * ws; dvy = Math.sin(m.ang) * ws; rate = 1.6;
+      if (lightOn) { m.lt += dt; if (m.lt > 4 && !passive) { killMoth(m, 'scatter'); continue; } }
+    }
+    m.vx += (dvx - m.vx) * Math.min(1, rate * dt) + ax * dt + (Math.random() - 0.5) * 60 * dt;
+    m.vy += (dvy - m.vy) * Math.min(1, rate * dt) + ay * dt + (Math.random() - 0.5) * 60 * dt;
+    for (j = 0; j < fans.length; j++) { var fn = fans[j]; if (fn.on && !passive && m.x > fn.x0 && m.x < fn.x1 && m.y > fn.y0 && m.y < fn.y1) { m.vx += fn.dx * FAN_FORCE * dt; m.vy += fn.dy * FAN_FORCE * dt; } }
+    var spd = Math.hypot(m.vx, m.vy), cap = fans.some(function (f) { return f.on; }) ? VMAX * 1.7 : VMAX;
+    if (spd > cap) { m.vx *= cap / spd; m.vy *= cap / spd; }
+    var nx = m.x + m.vx * dt, ny = m.y + m.vy * dt;
+    if (solidAt(nx, m.y)) m.vx *= -0.35; else m.x = nx;
+    if (solidAt(m.x, ny)) m.vy *= -0.35; else m.y = ny;
+    if (solidAt(m.x, m.y)) { var sx = lv.start[0] * C, sy = lv.start[1] * C; m.x += (sx - m.x) * 0.2; m.y += (sy - m.y) * 0.2; }
+    pushTrail(m, dt);
+    // webs
+    if (!passive) for (j = 0; j < webs.length; j++) {
+      var w = webs[j], wd = Math.hypot(m.x - w.x, m.y - w.y);
+      if (wd < WEB_R) { w.pulse = 1; if (spd > WEB_SPEED) { m.st = 1; m.x = w.x + (m.x - w.x) * 0.8; m.y = w.y + (m.y - w.y) * 0.8; lost.web++; w.caught++; spark(m.x, m.y, 6, '190,190,255', 40, 0.5); break; } }
+    }
+  }
+}
+function pushTrail(m, dt) { m.trT += dt; if (m.trT > 0.035) { m.trT = 0; m.tr.push(m.x, m.y); if (m.tr.length > 14) m.tr.splice(0, 2); } }
+
+function simHazards(dt) {
+  var i, j;
+  for (i = 0; i < fans.length; i++) { var f = fans[i]; var was = f.on; f.on = (time % 4) < 2; if (f.on && !was) shake = 0.25;
+    if (f.on && Math.random() < dt * 40) f.parts.push({ x: f.x0 + Math.random() * (f.x1 - f.x0), y: f.y0 + Math.random() * (f.y1 - f.y0), l: 0 });
+    for (j = f.parts.length - 1; j >= 0; j--) { var p = f.parts[j]; p.l += dt; p.x += f.dx * 260 * dt; p.y += f.dy * 260 * dt; if (p.l > 0.7) f.parts.splice(j, 1); } }
+  for (i = 0; i < webs.length; i++) webs[i].pulse = Math.max(0, webs[i].pulse - dt * 3);
+  for (i = 0; i < spiders.length; i++) {
+    var s = spiders[i]; s.ph += dt * 6; s.eatCd = Math.max(0, s.eatCd - dt);
+    var seen = light.active && Math.hypot(light.x - s.x, light.y - s.y) < SPIDER_SIGHT && los(s.x, s.y, light.x, light.y);
+    if (seen) { s.lx = light.x; s.ly = light.y; }
+    s.seen += ((seen ? 1 : 0) - s.seen) * Math.min(1, dt * 6);
+    if (s.lx !== null) {
+      var dx = s.lx - s.x, dy = s.ly - s.y, d = Math.hypot(dx, dy);
+      if (d > 5) { var vx = dx / d * SPIDER_SPEED, vy = dy / d * SPIDER_SPEED, nx = s.x + vx * dt, ny = s.y + vy * dt;
+        if (!solidAt(nx + Math.sign(vx) * 8, s.y)) s.x = nx; if (!solidAt(s.x, ny + Math.sign(vy) * 8)) s.y = ny; }
+      else if (!seen) { s.lx = null; }
+    }
+    if (s.eatCd <= 0) for (j = 0; j < moths.length; j++) { var m = moths[j]; if (m.st === 0 && Math.hypot(m.x - s.x, m.y - s.y) < 17) { killMoth(m, 'spider'); s.eatCd = 0.4; shake = Math.max(shake, 0.15); break; } }
+  }
+}
+function simLanterns(dt) {
+  for (var i = 0; i < lanterns.length; i++) {
+    var L = lanterns[i]; L.glow += ((L.lit ? 1 : 0) - L.glow) * Math.min(1, dt * 3);
+    if (L.lit) continue;
+    var near = [];
+    for (var j = 0; j < moths.length; j++) { var m = moths[j]; if (m.st === 0) { var d = Math.hypot(m.x - L.x, m.y - L.y); if (d < LANTERN_R) near.push([d, m]); } }
+    L.count = near.length;
+    if (near.length >= L.K) L.t += dt; else L.t = Math.max(0, L.t - dt * 2);
+    if (L.t >= 1) {
+      L.lit = true; near.sort(function (a, b) { return a[0] - b[0]; });
+      for (var k = 0; k < L.K; k++) { var mm = near[k][1]; mm.st = 2; mm.lan = L; mm.oa = Math.random() * 6.283; mm.or = 8 + Math.random() * 16; mm.os = (1.5 + Math.random() * 2) * (Math.random() < 0.5 ? 1 : -1); }
+      spark(L.x, L.y, 40, '255,210,120', 140, 1.2); flash = 0.6; chime();
+      A.track('action', { level: lvIndex, kind: 'lantern_lit', timeMs: Math.round(time * 1000), swarm: aliveFree() });
+      if (lanterns.every(function (l) { return l.lit; })) endLevel(true);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ bot (QA only)
+// Leads the light along a Dijkstra path over "wide" cells towards the nearest unlit lantern;
+// slows near webs, waits for the swarm to catch up, avoids the spider, waits for fan pauses.
+function botField(tc, tr) {
+  var D = new Float32Array(COLS * ROWS).fill(1e9), q = [idx(tc, tr)], inq = new Uint8Array(COLS * ROWS); D[q[0]] = 0;
+  var pen = new Float32Array(COLS * ROWS);
+  spiders.forEach(function (s) { var sc = (s.x / C) | 0, sr = (s.y / C) | 0; for (var r = sr - 6; r <= sr + 6; r++) for (var c = sc - 6; c <= sc + 6; c++) { if (c < 0 || r < 0 || c >= COLS || r >= ROWS) continue; var dd = Math.hypot(c - sc, r - sr); if (dd < 6) pen[idx(c, r)] += (6 - dd) * 12; } });
+  for (var h = 0; h < q.length; h++) {
+    var i = q[h]; inq[i] = 0; var c = i % COLS, r = (i / COLS) | 0;
+    for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue; var nc = c + dx, nr = r + dy; if (nc < 0 || nr < 0 || nc >= COLS || nr >= ROWS) continue;
+      var j = idx(nc, nr); if (!wide[j]) continue; if (dx && dy && (!wide[idx(c + dx, r)] || !wide[idx(c, r + dy)])) continue;
+      var nd = D[i] + (dx && dy ? 1.41 : 1) + pen[j];
+      if (nd < D[j]) { D[j] = nd; if (!inq[j]) { inq[j] = 1; q.push(j); } }
+    }
+    if (q.length > 60000) { q = q.slice(h); h = -1; }
+  }
+  return D;
+}
+function nearestWide(x, y) { var c0 = Math.max(1, Math.min(COLS - 2, (x / C) | 0)), r0 = Math.max(1, Math.min(ROWS - 2, (y / C) | 0)); if (wide[idx(c0, r0)]) return [c0, r0]; for (var k = 1; k < 6; k++) for (var dy = -k; dy <= k; dy++) for (var dx = -k; dx <= k; dx++) { var c = c0 + dx, r = r0 + dy; if (c > 0 && r > 0 && c < COLS - 1 && r < ROWS - 1 && wide[idx(c, r)]) return [c, r]; } return [c0, r0]; }
+function botControl(dt) {
+  if (status !== 'playing') { light.active = false; return; }
+  if (!bot.init) { bot.init = true; bot.lx = lv.start[0] * C; bot.ly = lv.start[1] * C; bot.field = null; bot.fr = 0; bot.waitT = 0; }
+  light.active = true;
+  var tgt = null, best = 1e9, i, L;
+  var lc = nearestWide(bot.lx, bot.ly);
+  if (!bot.field || bot.fr <= 0 || bot.tgt === null || lanterns[bot.tgt].lit) {
+    // choose nearest unlit lantern by field from each lantern (cheap: few lanterns)
+    var bi = -1, bd = 1e9, bf = null;
+    for (i = 0; i < lanterns.length; i++) { L = lanterns[i]; if (L.lit) continue; var tcell = nearestWide(L.x, L.y); var F = botField(tcell[0], tcell[1]); var dv = F[idx(lc[0], lc[1])]; if (dv < bd) { bd = dv; bi = i; bf = F; } }
+    bot.field = bf; bot.tgt = bi; bot.fr = 8;
+  }
+  bot.fr--;
+  if (bot.tgt === null || bot.tgt < 0) return;
+  var T = lanterns[bot.tgt], F2 = (spiders.length && bot.fr % 2 === 0) ? botField(nearestWide(T.x, T.y)[0], nearestWide(T.x, T.y)[1]) : bot.field; bot.field = F2;
+  // swarm cohesion
+  var free = 0, close = 0, near = 0;
+  for (i = 0; i < moths.length; i++) { var m = moths[i]; if (m.st !== 0) continue; free++; var dd = Math.hypot(m.x - bot.lx, m.y - bot.ly); if (dd < 60) close++; }
+  var frac = free ? close / free : 1;
+  var aim, atLantern = Math.hypot(T.x - bot.lx, T.y - bot.ly) < 14;
+  if (atLantern) aim = [T.x, T.y];
+  else {
+    var bd2 = F2[idx(lc[0], lc[1])], bc = lc;
+    for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var nc = lc[0] + dx, nr = lc[1] + dy; if (nc < 0 || nr < 0 || nc >= COLS || nr >= ROWS) continue; var v = F2[idx(nc, nr)]; if (v < bd2) { bd2 = v; bc = [nc, nr]; } }
+    aim = [(bc[0] + 0.5) * C, (bc[1] + 0.5) * C];
+    if (bc[0] === lc[0] && bc[1] === lc[1]) aim = [T.x, T.y];
+  }
+  var speed = bot.fast || 85;
+  for (i = 0; i < webs.length; i++) if (Math.hypot(webs[i].x - bot.lx, webs[i].y - bot.ly) < 95) speed = bot.fast ? bot.fast : 38;
+  var hold = false, danger = false;
+  for (i = 0; i < spiders.length; i++) if (Math.hypot(spiders[i].x - bot.lx, spiders[i].y - bot.ly) < 170 && spiders[i].seen > 0.3 || Math.hypot(spiders[i].x - bot.lx, spiders[i].y - bot.ly) < 110) danger = true;
+  var webNear = webs.some(function (w) { return Math.hypot(w.x - bot.lx, w.y - bot.ly) < 110; });
+  if (danger && !atLantern && !webNear) speed = bot.fast || 125;
+  if (!atLantern && !danger) {
+    if (frac < 0.78) { bot.waitT += dt; if (bot.waitT < 5) hold = true; } else bot.waitT = 0;
+  }
+  for (i = 0; i < fans.length; i++) { var f = fans[i], pad = 40;
+    var inside = bot.lx > f.x0 - pad && bot.lx < f.x1 + pad && bot.ly > f.y0 - pad && bot.ly < f.y1 + pad;
+    var ph = time % 4;
+    if (inside && ph >= 2) hold = true;           // fan blowing: hold
+    var ahead = bot.lx + (aim[0] - bot.lx) * 2 > f.x0 && bot.ly > f.y0 - pad && bot.ly < f.y1 + pad && bot.lx > f.x0 - pad - 40 && bot.lx < f.x1 + pad + 40;
+    if (!inside && ahead && (ph < 0.0 || ph > 0.4)) hold = true; // wait at the entrance until a fresh pause begins
+    if (inside) { hold = false; if (ph < 2) hold = false; else hold = true; }
+  }
+  if (!hold) { var dx2 = aim[0] - bot.lx, dy2 = aim[1] - bot.ly, d2 = Math.hypot(dx2, dy2); if (d2 > 0.01) { var st = Math.min(d2, speed * dt); bot.lx += dx2 / d2 * st; bot.ly += dy2 / d2 * st; } }
+  light.x = bot.lx; light.y = bot.ly;
+}
+function botSim(maxSec, fast) {
+  bot.fast = fast || 0; bot.on = true; bot.init = false; bot.tgt = null; bot.field = null;
+  var f = 0, lim = maxSec * 60, svA = A; A = { init: function () {}, track: function () {} };
+  while (status === 'playing' && f < lim) { update(1 / 60); f++; }
+  A = svA; bot.on = false; bot.init = false; bot.fast = 0; light.active = false; bot.frames = f;
+  return status === 'won';
+}
+function botRun(i, seed, maxSec, fast, raw) {
+  loadLevel(i, seed, raw);
+  botSim(maxSec || 180, fast);
+  var f = bot.frames;
+  var s = state(); s.frames = f; s.solved = s.status === 'won'; return s;
+}
+function botCheck(runs, seeds) {
+  runs = runs || 3; var out = [];
+  for (var i = 0; i < LEVELS.length; i++) {
+    var res = [];
+    var n = LEVELS[i].proc ? (seeds || 6) : runs;
+    for (var r = 0; r < n; r++) { var s = botRun(i, LEVELS[i].proc ? 100 + r * 37 : undefined); res.push({ ok: s.solved, status: s.status, t: s.time, surv: s.survivors, stars: s.stars, lost: s.lost, seed: s.seed }); }
+    out.push({ level: i, name: LEVELS[i].name, wins: res.filter(function (x) { return x.ok; }).length, runs: n, detail: res });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ sprites + cave render
+function sprite(size, stops) { var c = document.createElement('canvas'); c.width = c.height = size; var g = c.getContext('2d'), gr = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2); stops.forEach(function (s) { gr.addColorStop(s[0], s[1]); }); g.fillStyle = gr; g.fillRect(0, 0, size, size); return c; }
+var SPR_LIGHT = sprite(256, [[0, 'rgba(255,255,255,1)'], [0.35, 'rgba(255,255,255,.75)'], [0.7, 'rgba(255,255,255,.22)'], [1, 'rgba(255,255,255,0)']]);
+var SPR_WARM = sprite(128, [[0, 'rgba(255,240,190,1)'], [0.25, 'rgba(255,200,110,.55)'], [1, 'rgba(255,150,40,0)']]);
+var SPR_MOTH = sprite(64, [[0, 'rgba(255,255,230,1)'], [0.2, 'rgba(190,255,230,.65)'], [1, 'rgba(60,180,255,0)']]);
+var SPR_RED = sprite(64, [[0, 'rgba(255,90,70,1)'], [1, 'rgba(255,40,40,0)']]);
+var cave = document.createElement('canvas'), cctx = cave.getContext('2d');
+var dark = document.createElement('canvas'); dark.width = VW; dark.height = VH; var dctx = dark.getContext('2d');
+function buildCave() {
+  cave.width = VW * 2; cave.height = VH * 2; var g = cctx; g.setTransform(2, 0, 0, 2, 0, 0);
+  g.fillStyle = '#17112a'; g.fillRect(0, 0, VW, VH);
+  var rng = mulberry(77);
+  for (var r = 0; r < ROWS; r++) for (var c = 0; c < COLS; c++) {
+    if (!grid[idx(c, r)]) { g.fillStyle = 'rgb(' + (46 + (rng() * 10 | 0)) + ',' + (40 + (rng() * 8 | 0)) + ',' + (72 + (rng() * 12 | 0)) + ')'; g.fillRect(c * C, r * C, C, C); }
+    else { g.fillStyle = 'rgb(' + (20 + (rng() * 8 | 0)) + ',' + (15 + (rng() * 6 | 0)) + ',' + (36 + (rng() * 8 | 0)) + ')'; g.fillRect(c * C, r * C, C, C); }
+  }
+  for (var k = 0; k < 500; k++) { var x = rng() * VW, y = rng() * VH; if (!solidAt(x, y)) { g.fillStyle = 'rgba(120,110,170,.18)'; g.fillRect(x, y, 2, 1.5); } }
+  g.strokeStyle = 'rgba(190,170,255,.55)'; g.lineWidth = 2; g.lineCap = 'round'; g.beginPath();
+  for (r = 0; r < ROWS; r++) for (c = 0; c < COLS; c++) {
+    if (grid[idx(c, r)]) continue;
+    if (r > 0 && grid[idx(c, r - 1)]) { g.moveTo(c * C, r * C); g.lineTo((c + 1) * C, r * C); }
+    if (r < ROWS - 1 && grid[idx(c, r + 1)]) { g.moveTo(c * C, (r + 1) * C); g.lineTo((c + 1) * C, (r + 1) * C); }
+    if (c > 0 && grid[idx(c - 1, r)]) { g.moveTo(c * C, r * C); g.lineTo(c * C, (r + 1) * C); }
+    if (c < COLS - 1 && grid[idx(c + 1, r)]) { g.moveTo((c + 1) * C, r * C); g.lineTo((c + 1) * C, (r + 1) * C); }
+  }
+  g.stroke();
+}
+
+// ------------------------------------------------------------------ render
+function rr(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+function btn(g, x, y, w, h, label, act, big) {
+  buttons.push({ x: x, y: y, w: w, h: h, act: act });
+  rr(g, x, y, w, h, 10); g.fillStyle = big ? 'rgba(255,190,90,.95)' : 'rgba(40,32,70,.85)'; g.fill(); g.lineWidth = 1.5; g.strokeStyle = 'rgba(200,180,255,.5)'; g.stroke();
+  g.fillStyle = big ? '#2a1600' : '#e8e0ff'; g.font = (big ? 'bold 17px' : '600 14px') + ' system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, x + w / 2, y + h / 2 + 1);
+}
+function render() {
+  var g = ctx; g.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+  g.fillStyle = '#05030a'; g.fillRect(0, 0, VW, VH);
+  var shx = shake > 0 ? (Math.random() - 0.5) * 6 * shake : 0, shy = shake > 0 ? (Math.random() - 0.5) * 6 * shake : 0;
+  g.save(); g.translate(shx, shy);
+  g.drawImage(cave, 0, 0, VW, VH);
+  // webs
+  g.lineWidth = 1; webs.forEach(function (w) {
+    g.strokeStyle = 'rgba(210,210,255,' + (0.5 + w.pulse * 0.5) + ')'; g.beginPath();
+    for (var a = 0; a < 6; a++) { g.moveTo(w.x, w.y); g.lineTo(w.x + Math.cos(a * 1.047) * 15, w.y + Math.sin(a * 1.047) * 15); }
+    g.stroke(); g.beginPath(); g.arc(w.x, w.y, 6, 0, 6.3); g.moveTo(w.x + 11, w.y); g.arc(w.x, w.y, 11, 0, 6.3); g.stroke();
+  });
+  // darkness mask
+  var darkA = status === 'won' ? 0.88 - 0.6 * winFx : 0.88;
+  dctx.globalCompositeOperation = 'source-over'; dctx.globalAlpha = 1; dctx.clearRect(0, 0, VW, VH); dctx.fillStyle = 'rgba(3,1,9,' + darkA + ')'; dctx.fillRect(0, 0, VW, VH);
+  dctx.globalCompositeOperation = 'destination-out';
+  if (light.a > 0.02) { dctx.globalAlpha = light.a * (0.85 + Math.sin(time * 18) * 0.05); var lr = LIGHT_R * 0.95; dctx.drawImage(SPR_LIGHT, light.x - lr, light.y - lr, lr * 2, lr * 2); }
+  lanterns.forEach(function (l) { var r = l.lit ? 90 + 120 * l.glow + winFx * 80 : 26; dctx.globalAlpha = l.lit ? 0.95 : 0.4; dctx.drawImage(SPR_LIGHT, l.x - r, l.y - r, r * 2, r * 2); });
+  dctx.globalAlpha = 0.5;
+  moths.forEach(function (m) { if (m.st === 0) dctx.drawImage(SPR_LIGHT, m.x - 24, m.y - 24, 48, 48); });
+  dctx.globalAlpha = 1; dctx.globalCompositeOperation = 'source-over';
+  g.drawImage(dark, 0, 0);
+  g.globalCompositeOperation = 'lighter';
+  // fans
+  fans.forEach(function (f) {
+    g.fillStyle = f.on ? 'rgba(120,200,255,.10)' : 'rgba(120,200,255,.03)'; g.fillRect(f.x0, f.y0, f.x1 - f.x0, f.y1 - f.y0);
+    g.strokeStyle = 'rgba(150,220,255,' + (f.on ? 0.5 : 0.15) + ')'; g.lineWidth = 1; g.strokeRect(f.x0, f.y0, f.x1 - f.x0, f.y1 - f.y0);
+    f.parts.forEach(function (p) { g.strokeStyle = 'rgba(180,230,255,' + (0.5 * (1 - p.l / 0.7)) + ')'; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x - f.dx * 14, p.y - f.dy * 14); g.stroke(); });
+    var cx = f.dx ? (f.dx > 0 ? f.x0 + 10 : f.x1 - 10) : (f.x0 + f.x1) / 2, cy = f.dy ? (f.dy > 0 ? f.y0 + 10 : f.y1 - 10) : (f.y0 + f.y1) / 2;
+    var ph = time * (f.on ? 14 : 1.5); g.strokeStyle = 'rgba(170,225,255,.7)'; g.lineWidth = 2; g.beginPath(); for (var b = 0; b < 3; b++) { var a = ph + b * 2.094; g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * 9, cy + Math.sin(a) * 9); } g.stroke();
+    var left = 2 - (time % 2); g.fillStyle = 'rgba(180,230,255,.8)'; g.font = '600 11px system-ui'; g.textAlign = 'center'; g.fillText(f.on ? 'ветер ' + left.toFixed(1) : 'пауза ' + left.toFixed(1), (f.x0 + f.x1) / 2, f.y0 + 10);
+  });
+  // webs glow when pulse
+  webs.forEach(function (w) { if (w.pulse > 0) { g.globalAlpha = w.pulse; g.drawImage(SPR_MOTH, w.x - 20, w.y - 20, 40, 40); g.globalAlpha = 1; } });
+  // lanterns
+  lanterns.forEach(function (l) {
+    var pul = 0.75 + Math.sin(time * 3 + l.x) * 0.15, big = l.lit ? 1 : 0.35;
+    var rg = (l.lit ? 70 + 40 * l.glow : 34) * pul; g.globalAlpha = Math.min(1, big + 0.2); g.drawImage(SPR_WARM, l.x - rg, l.y - rg, rg * 2, rg * 2); g.globalAlpha = 1;
+    g.strokeStyle = l.lit ? 'rgba(255,230,160,.95)' : 'rgba(255,200,120,.6)'; g.lineWidth = 2; g.beginPath(); g.arc(l.x, l.y, LANTERN_R, 0, 6.283); g.setLineDash(l.lit ? [] : [4, 5]); g.stroke(); g.setLineDash([]);
+    if (!l.lit && l.t > 0) { g.strokeStyle = 'rgba(255,255,200,1)'; g.lineWidth = 4; g.beginPath(); g.arc(l.x, l.y, LANTERN_R + 5, -1.57, -1.57 + 6.283 * Math.min(1, l.t)); g.stroke(); }
+    g.fillStyle = l.lit ? '#fff3c4' : '#ffd48a'; g.beginPath(); g.moveTo(l.x, l.y - 9); g.lineTo(l.x + 7, l.y); g.lineTo(l.x, l.y + 9); g.lineTo(l.x - 7, l.y); g.closePath(); g.fill();
+  });
+  // moth trails + glow
+  g.lineCap = 'round';
+  moths.forEach(function (m) {
+    if (m.st === 3) { g.globalAlpha = Math.max(0, m.fade); g.drawImage(SPR_RED, m.x - 8, m.y - 8, 16, 16); g.globalAlpha = 1; return; }
+    if (m.st === 1) { g.globalAlpha = 0.5 + Math.sin(m.ph) * 0.25; g.drawImage(SPR_MOTH, m.x - 7, m.y - 7, 14, 14); g.globalAlpha = 1; return; }
+    var tr = m.tr, lostF = m.st === 0 && light.active ? Math.min(1, m.lt / 4) : 0;
+    if (tr.length > 3) { g.strokeStyle = m.st === 2 ? 'rgba(255,220,140,.25)' : 'rgba(150,255,225,' + (0.32 * (1 - lostF * 0.7)) + ')'; g.lineWidth = 1.6; g.beginPath(); g.moveTo(tr[0], tr[1]); for (var i = 2; i < tr.length; i += 2) g.lineTo(tr[i], tr[i + 1]); g.lineTo(m.x, m.y); g.stroke(); }
+    var fl = 0.7 + Math.sin(time * 20 + m.ph) * 0.3; g.globalAlpha = m.st === 2 ? 0.9 : fl * (1 - lostF * 0.65); var sz = m.st === 2 ? 14 : 16;
+    g.drawImage(m.st === 2 ? SPR_WARM : SPR_MOTH, m.x - sz / 2, m.y - sz / 2, sz, sz); g.globalAlpha = 1;
+  });
+  // finger light
+  if (light.a > 0.02) { g.globalAlpha = light.a; var gr = 46 + Math.sin(time * 14) * 3; g.drawImage(SPR_MOTH, light.x - gr, light.y - gr, gr * 2, gr * 2); g.globalAlpha = 1;
+    g.strokeStyle = 'rgba(255,255,230,' + (0.5 * light.a) + ')'; g.lineWidth = 1.5; g.beginPath(); g.arc(light.x, light.y, 12, 0, 6.283); g.stroke(); }
+  // spiders (eyes glow in the dark)
+  spiders.forEach(function (s) {
+    g.globalCompositeOperation = 'source-over'; g.strokeStyle = 'rgba(8,4,14,.95)'; g.lineWidth = 2; g.beginPath();
+    for (var k = 0; k < 8; k++) { var side = k < 4 ? 1 : -1, j = k % 4, a0 = (j - 1.5) * 0.7, wob = Math.sin(s.ph + k) * 0.25; var ex = s.x + side * (14 + (j % 2) * 4), ey = s.y + (j - 1.5) * 8 + wob * 6; g.moveTo(s.x, s.y); g.quadraticCurveTo(s.x + side * 10, s.y + (j - 1.5) * 8 - 8, ex, ey); }
+    g.stroke(); g.fillStyle = '#0b0612'; g.beginPath(); g.ellipse(s.x, s.y, 9, 11, 0, 0, 6.283); g.fill(); g.strokeStyle = 'rgba(140,60,90,.6)'; g.lineWidth = 1; g.stroke();
+    g.globalCompositeOperation = 'lighter'; var ea = 0.5 + s.seen * 0.5; g.globalAlpha = ea; g.drawImage(SPR_RED, s.x - 14, s.y - 12, 14, 14); g.drawImage(SPR_RED, s.x, s.y - 12, 14, 14); g.globalAlpha = 1;
+    if (s.lx !== null && !light.active) { g.strokeStyle = 'rgba(255,80,60,.25)'; g.setLineDash([3, 4]); g.beginPath(); g.arc(s.lx, s.ly, 10, 0, 6.3); g.stroke(); g.setLineDash([]); }
+  });
+  // particles
+  parts.forEach(function (p) { var a = Math.max(0, p.life / p.max); g.fillStyle = 'rgba(' + p.col + ',' + a + ')'; g.fillRect(p.x - 1.5, p.y - 1.5, 3, 3); });
+  g.restore();
+  // flash
+  if (flash > 0) { g.globalCompositeOperation = 'lighter'; g.fillStyle = 'rgba(255,220,150,' + flash * 0.35 + ')'; g.fillRect(0, 0, VW, VH); }
+  g.globalCompositeOperation = 'source-over';
+  drawHUD(g);
+}
+function drawHUD(g) {
+  buttons = [];
+  g.fillStyle = 'rgba(5,3,10,.55)'; g.fillRect(0, 0, VW, 52);
+  btn(g, 6, 8, 32, 32, '‹', function () { goLevel(lvIndex - 1); });
+  btn(g, 42, 8, 32, 32, '›', function () { goLevel(lvIndex + 1); });
+  btn(g, 322, 8, 32, 32, '↻', function () { restartLevel(); });
+  g.fillStyle = '#f2ecff'; g.font = 'bold 15px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText((lvIndex + 1) + '. ' + lv.name, 198, 17);
+  g.font = '13px system-ui,sans-serif'; g.fillStyle = '#9fffe0';
+  var need = lanterns.map(function (l) { return l.lit ? '✓' : l.K; }).join(' · ');
+  g.fillText('✦ ' + survivors() + '/' + startN + '    фонари: ' + need, 198, 38);
+  if (lv.proc) btn(g, 100, VH - 52, 160, 38, 'Новая пещера', function () { newCave(); });
+  if (status === 'playing' && hintT < 9 && !(firstAction && hintT > 4)) {
+    g.globalAlpha = Math.min(1, (9 - hintT)); g.fillStyle = 'rgba(5,3,10,.6)'; var tw = Math.min(340, g.measureText(lv.hint).width + 24); rr(g, VW / 2 - 168, VH - 108, 336, 40, 10); g.fill();
+    g.fillStyle = '#fff3d0'; g.font = '14px system-ui,sans-serif'; wrapText(g, lv.hint, VW / 2, VH - 88, 316); g.globalAlpha = 1;
+  }
+  if (status !== 'playing' && endTimer > 0.9) {
+    g.fillStyle = 'rgba(5,3,10,' + Math.min(0.5, (endTimer - 0.9) * 1.5) + ')'; g.fillRect(0, 0, VW, VH);
+    var won = status === 'won'; g.textAlign = 'center';
+    g.fillStyle = won ? '#ffe9a8' : '#ff9a8a'; g.font = 'bold 30px system-ui,sans-serif'; g.fillText(won ? 'Фонари горят!' : 'Рой угас', VW / 2, 230);
+    g.font = '14px system-ui,sans-serif'; g.fillStyle = '#dcd4ff';
+    if (won) { var s = starsNow(); g.font = '46px system-ui,sans-serif'; g.fillStyle = '#ffd05a'; g.fillText('★'.repeat(s) + '☆'.repeat(3 - s), VW / 2, 290); g.font = '14px system-ui,sans-serif'; g.fillStyle = '#dcd4ff'; g.fillText('Выжило ' + survivors() + ' из ' + startN + ' · ' + time.toFixed(0) + ' с', VW / 2, 335); }
+    else g.fillText(lanterns.some(function (l) { return !l.lit; }) ? 'Осталось мало светлячков для зажжения фонарей' : '', VW / 2, 280);
+    var lt = []; if (lost.web) lt.push('паутина ' + lost.web); if (lost.spider) lt.push('паук ' + lost.spider); if (lost.scatter) lt.push('растерялись ' + lost.scatter);
+    g.fillStyle = '#b9aee8'; g.fillText(lt.length ? 'Потери: ' + lt.join(', ') : 'Потерь нет', VW / 2, won ? 360 : 312);
+    if (won) { btn(g, 60, 410, 240, 48, lv.proc ? 'Новая пещера' : 'Дальше', function () { nextLevel(); }, true); btn(g, 60, 470, 240, 40, 'Ещё раз', function () { restartLevel(); }); }
+    else btn(g, 60, 360, 240, 48, 'Ещё раз', function () { restartLevel(); }, true);
+  }
+}
+function wrapText(g, text, x, y, maxW) {
+  var words = text.split(' '), line = '', lines = [];
+  words.forEach(function (w) { var t = line ? line + ' ' + w : w; if (g.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; });
+  lines.push(line); var y0 = y - (lines.length - 1) * 8; lines.forEach(function (l, i) { g.fillText(l, x, y0 + i * 17); });
+}
+function goLevel(i) { if (i < 0 || i >= LEVELS.length) return; loadLevel(i); }
+
+// ------------------------------------------------------------------ input
+function toLogical(e) { var r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * VW, (e.clientY - r.top) / r.height * VH]; }
+var activePtr = null;
+canvas.addEventListener('pointerdown', function (e) {
+  e.preventDefault(); var p = toLogical(e); audioInit(); if (AC && AC.state === 'suspended') AC.resume();
+  for (var i = 0; i < buttons.length; i++) { var b = buttons[i]; if (p[0] >= b.x && p[0] <= b.x + b.w && p[1] >= b.y && p[1] <= b.y + b.h) { b.act(); return; } }
+  if (status !== 'playing' || bot.on) return;
+  activePtr = e.pointerId; try { canvas.setPointerCapture(e.pointerId); } catch (x) {}
+  setLight(e, p);
+  light.active = true;
+  if (!firstAction) { firstAction = true; A.track('first_action', { level: lvIndex }); }
+  A.track('action', { level: lvIndex, kind: 'light_on', timeMs: Math.round(time * 1000) });
+});
+canvas.addEventListener('pointermove', function (e) { if (e.pointerId === activePtr && light.active) { e.preventDefault(); setLight(e, toLogical(e)); } });
+function release(e) { if (e.pointerId !== activePtr) return; activePtr = null; if (light.active) { light.active = false; releases++; if (status === 'playing') A.track('action', { level: lvIndex, kind: 'light_off', timeMs: Math.round(time * 1000) }); } }
+canvas.addEventListener('pointerup', release); canvas.addEventListener('pointercancel', release);
+canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+function setLight(e, p) { var off = e.pointerType === 'mouse' ? 14 : 40; light.x = Math.max(2, Math.min(VW - 2, p[0])); light.y = Math.max(2, Math.min(VH - 2, p[1] - off)); }
+
+// ------------------------------------------------------------------ main loop
+function resize() {
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  scale = Math.min(innerWidth / VW, innerHeight / VH);
+  canvas.style.width = VW * scale + 'px'; canvas.style.height = VH * scale + 'px';
+  canvas.width = Math.round(VW * scale * dpr); canvas.height = Math.round(VH * scale * dpr);
+}
+window.addEventListener('resize', resize); resize();
+var last = performance.now();
+function frame(now) {
+  var dt = Math.min(0.033, (now - last) / 1000); last = now;
+  var t0 = performance.now(); update(dt); var t1 = performance.now(); render(); var t2 = performance.now();
+  perf.upd += (t1 - t0 - perf.upd) * 0.05; perf.rend += (t2 - t1 - perf.rend) * 0.05; perf.frames++;
+  if (now - perf.t0 > 1000) { perf.fps = perf.frames * 1000 / (now - perf.t0); perf.frames = 0; perf.t0 = now; }
+  audioFrame();
+  requestAnimationFrame(frame);
+}
+
+window.__game = {
+  levels: LEVELS.length, data: LEVELS, loadLevel: loadLevel, state: state, restart: restartLevel, next: nextLevel, newCave: newCave,
+  autoWin: function () { endLevel(true); return state(); }, autoFail: function () { endLevel(false, 'debug'); return state(); },
+  step: function (n) { while (n-- > 0) update(1 / 60); return state(); },
+  bot: botRun, botCheck: botCheck, setLight: function (x, y, on) { light.x = x; light.y = y; light.active = !!on; },
+  perf: function () { return { fps: perf.fps, updMs: perf.upd, rendMs: perf.rend }; },
+  moths: function () { return moths; },
+  dump: function () { var rows = []; for (var r = 0; r < ROWS; r++) { var l = ''; for (var c = 0; c < COLS; c++) { var ch = grid[idx(c, r)] ? '#' : (wide[idx(c, r)] ? '.' : ','); lanterns.forEach(function (L) { if ((L.x / C | 0) === c && (L.y / C | 0) === r) ch = 'L'; }); webs.forEach(function (w) { if ((w.x / C | 0) === c && (w.y / C | 0) === r) ch = 'w'; }); spiders.forEach(function (w) { if ((w.x / C | 0) === c && (w.y / C | 0) === r) ch = 'S'; }); fans.forEach(function (f) { if ((f.x0 / C | 0) === c && (f.y0 / C | 0) === r) ch = 'F'; }); l += ch; } rows.push(l); } return rows.join('\n'); }
+};
+
+var startLv = parseInt(qs.get('level'), 10) || 0;
+loadLevel(startLv);
+requestAnimationFrame(function (t) { last = t; perf.t0 = t; requestAnimationFrame(frame); });
+})();
+</script>
+</body>
+</html>
