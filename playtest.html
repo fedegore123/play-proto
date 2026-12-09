@@ -134,14 +134,14 @@ $('startBtn').onclick=()=>{
   if(loadAll().some(x=>x.tester===code)&&!confirm('Код '+code+' уже использован на этом устройстве. Перезаписать?'))return;
   // Fresh start for each tester: wipe saved game progress (not analytics).
   Object.keys(localStorage).filter(PROGRESS_KEYS).forEach(k=>localStorage.removeItem(k));
-  P={tester:code,started:new Date().toISOString(),freq:$('freq').value,device:$('device').value,
+  P={tester:code,pt:code+'-'+Date.now().toString(36),started:new Date().toISOString(),freq:$('freq').value,device:$('device').value,
      ua:navigator.userAgent,screen:[screen.width,screen.height,devicePixelRatio],order:orderFor(code),games:{}};
   saveP();gi=0;pre();
 };
 function pre(){const id=P.order[gi];$('preStep').textContent=`Игра ${gi+1} из 3`;$('preTitle').textContent=LABEL[gi];show('s-pre');}
 $('goBtn').onclick=()=>{
   const id=P.order[gi];show(null);$('play').classList.add('on');$('timeup').style.display='none';
-  $('frame').src=`${id}/index.html?src=player&tester=${encodeURIComponent(P.tester)}`;
+  $('frame').src=`${id}/index.html?src=player&tester=${encodeURIComponent(P.tester)}&pt=${encodeURIComponent(P.pt||P.tester)}`;
   tStart=Date.now();clearTimeout(timer);timer=setTimeout(()=>$('timeup').style.display='flex',5*60*1000);
   try{document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}
 };
@@ -175,9 +175,9 @@ function final(){
 $('finishAll').onclick=()=>{P.why=$('q_why').value.trim();P.finished=new Date().toISOString();saveP();show('s-thanks');};
 
 function bundle(testers){
-  const codes=new Set(testers.map(t=>t.tester));
+  const codes=new Set(testers.map(t=>t.tester)),pts=new Set(testers.map(t=>t.pt||t.tester));
   return {exported:new Date().toISOString(),kind:'studio_playtest',version:1,testers,
-          events:StudioAnalytics.all().filter(e=>e.source==='player'&&codes.has(e.tester))};
+          events:StudioAnalytics.all().filter(e=>e.source==='player'&&codes.has(e.tester)&&(!e.playtest||pts.has(e.playtest)))};
 }
 function dl(name,obj){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(obj,null,1)],{type:'application/json'}));a.download=name;a.click();}
 $('dlBtn').onclick=()=>dl(`playtest_${P.tester}.json`,bundle([P]));
