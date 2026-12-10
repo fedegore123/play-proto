@@ -1,0 +1,1440 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Sand Channel V3</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% 30%,#2a1d3a 0%,#120c1c 70%);touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;touch-action:none;box-shadow:0 0 60px rgba(0,0,0,.6)}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="../../shared/analytics.js"></script>
+<script>
+(function () {
+'use strict';
+var HEADLESS = !!window.__HEADLESS;
+var A = window.StudioAnalytics || { init: function () {}, track: function () {} };
+A.init('sand-channel-v3');
+
+// ------------------------------------------------------------------ constants
+var W = 120, H = 210, CELL = 3, VW = 360, VH = 640, SIM_Y = 10, SRC_Y = 22;
+var WALL_TOP = 182, COUNT_Y = 184, SIM_HZ = 120, N = W * H;
+// V3 materials: WATER (fast fluid), WET (wet sand: sticky, static), LOOSE (crumbly soil that can cave in), FLAP (gate ramp, solid)
+var EMPTY = 0, DIRT = 1, ROCK = 2, SAND = 3, WATER = 4, WET = 5, LOOSE = 6, FLAP = 7;
+var Y = 1, B = 2, R = 3, G = 4, RUB = 5, WAT = 6;   // colour ids: 1-4 sand, 5 rubble (fallen soil, neutral), 6 water (faucet layer id only)
+// colour-blind-friendly: colours differ in lightness AND carry a shape symbol (circle / triangle / square / diamond) on faucets and jars
+var COLS = [null, [248, 204, 44], [58, 128, 246], [222, 50, 84], [96, 224, 120], [150, 118, 92], [90, 210, 240]];
+var SYM_NAMES = ['', 'circle', 'triangle', 'square', 'diamond'];
+// seeded PRNG for the simulation: a level plays out identically every time (QA solutions are reproducible)
+var rs = 1;
+function rnd() { rs ^= rs << 13; rs ^= rs >>> 17; rs ^= rs << 5; return (rs >>> 0) / 4294967296; }
+var SIM_T = 0;   // sim step counter
+var EVAP_P = 0.015, WICK_P = 0.08, WET_P = 0.05, WATER_WET_P = 0.5, FLUSH_P = 0.02, WATER_RUN = 3, PUSH_P = 0.7, SOAK_P = 0.35, LOOSE_DELAY = 6;   // tuning: wetting / flushing / push / soak / cave-in delay
+var qaCave = 0, waterLive = 0, mixed = false, flaps = [], simSpeed = 1, mechSeen = {};
+
+var t = new Uint8Array(N);      // cell type
+var a = new Uint8Array(N);      // sand aux: color | variation<<3
+var noise = new Uint8Array(N);  // static texture noise
+var zoneX = new Int8Array(W);   // jar index per column (rows >= WALL_TOP), -1 = pit
+var mixZone = new Uint8Array(W);
+var dugMask = new Uint8Array(N); // cells dug out by the player (tunnel look)
+(function () { var s = 2463534242; for (var i = 0; i < N; i++) { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; noise[i] = (s >>> 0) & 255; } })();
+
+// ------------------------------------------------------------------ levels
+// dirt/rocks rect: [x0,y0,x1,y1,(wave)] ; solution ops: {d:[pts]} dig, {t:i} tap valve, {w:'q'|n} wait
+var V2L = [
+ { // L1 vertical channel
+  dirt: [[0, 60, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 60, layers: [{ c: Y, n: 520 }] }],
+  jars: [{ x0: 45, x1: 74, acc: [Y], target: 400 }],
+  budget: 560, par: 365, hint: [[60, 54], [60, 150]],
+  sol: [{ d: [[60, 56], [60, 152]] }, { t: 0 }, { w: 'q' }]
+ },
+ { // L2 slanted channel
+  dirt: [[0, 60, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 20, layers: [{ c: B, n: 520 }] }],
+  jars: [{ x0: 90, x1: 115, acc: [B], target: 400 }],
+  budget: 900, par: 596, hint: [[20, 54], [20, 64], [100, 150]],
+  sol: [{ d: [[20, 56], [20, 62], [100, 152]] }, { t: 0 }, { w: 'q' }]
+ },
+ { // L3 two colors, keep apart, rock obstacles in the lanes
+  dirt: [[0, 48, 119, 150, 1]],
+  rocks: [[38, 100, 58, 112], [62, 100, 82, 112]],
+  srcs: [{ x: 52, layers: [{ c: R, n: 520 }] }, { x: 68, layers: [{ c: B, n: 520 }] }],
+  jars: [{ x0: 10, x1: 39, acc: [R], target: 400 }, { x0: 80, x1: 109, acc: [B], target: 400 }],
+  budget: 1500, par: 1052, hint: [[52, 44], [52, 76], [32, 96], [28, 150]],
+  sol: [{ d: [[52, 44], [52, 76], [32, 96], [28, 152]] }, { d: [[68, 44], [68, 76], [88, 96], [92, 152]] }, { t: 0 }, { t: 1 }, { w: 'q' }]
+ },
+ { // L4 layered source: switch the flow between layers
+  dirt: [[0, 45, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 60, layers: [{ c: R, n: 480 }, { c: G, n: 480 }] }],
+  jars: [{ x0: 45, x1: 74, acc: [G], target: 400 }, { x0: 84, x1: 113, acc: [R], target: 400 }],
+  budget: 1100, par: 726, hint: [[60, 40], [60, 100], [100, 150]],
+  sol: [{ d: [[60, 40], [60, 100], [100, 152]] }, { t: 0 }, { w: 'q' }, { d: [[60, 98], [60, 152]] }, { t: 0 }, { w: 'q' }]
+ },
+ { // L5 three lanes, islands, tight ink
+  dirt: [[0, 50, 119, 150, 1]],
+  rocks: [[8, 78, 38, 96], [50, 92, 70, 108], [84, 104, 112, 120]],
+  srcs: [{ x: 22, layers: [{ c: R, n: 520 }] }, { x: 60, layers: [{ c: G, n: 520 }] }, { x: 98, layers: [{ c: B, n: 520 }] }],
+  jars: [{ x0: 6, x1: 35, acc: [R], target: 400 }, { x0: 45, x1: 74, acc: [G], target: 400 }, { x0: 84, x1: 113, acc: [B], target: 400 }],
+  budget: 1950, par: 1599, hint: [[22, 46], [22, 52], [46, 76], [46, 100], [22, 124], [20, 150]],
+  sol: [
+   { d: [[22, 46], [22, 52], [46, 76], [46, 100], [22, 124], [20, 152]] },
+   { d: [[60, 46], [60, 66], [80, 86], [80, 112], [60, 132], [60, 152]] },
+   { d: [[98, 46], [98, 88], [116, 106], [116, 124], [100, 140], [98, 152]] },
+   { t: 0 }, { t: 1 }, { t: 2 }, { w: 'q' }]
+ },
+ { // L6 bonus: mix yellow + blue into a green jar
+  dirt: [[0, 50, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 30, layers: [{ c: Y, n: 520 }] }, { x: 90, layers: [{ c: B, n: 520 }] }],
+  jars: [{ x0: 45, x1: 74, acc: [Y, B], target: 400, mix: true, needEach: 120 }],
+  budget: 1000, par: 754, hint: [[30, 46], [30, 64], [58, 92], [60, 100], [60, 150]],
+  sol: [{ d: [[30, 46], [30, 64], [58, 92]] }, { d: [[90, 46], [90, 64], [62, 92]] }, { d: [[60, 88], [60, 152]] }, { t: 0 }, { t: 1 }, { w: 'q' }]
+ },
+ { // L7 layered source around a central rock
+  dirt: [[0, 45, 119, 150, 1]], rocks: [[44, 96, 76, 112]],
+  srcs: [{ x: 60, layers: [{ c: B, n: 480 }, { c: Y, n: 480 }] }],
+  jars: [{ x0: 6, x1: 35, acc: [Y], target: 400 }, { x0: 84, x1: 113, acc: [B], target: 400 }],
+  budget: 1350, par: 1010,
+  sol: [{ d: [[60, 40], [60, 64], [84, 92], [98, 152]] }, { t: 0 }, { w: 'q' }, { d: [[60, 62], [60, 80], [36, 104], [22, 152]] }, { t: 0 }, { w: 'q' }]
+ },
+ { // L8 three-layer source: re-route the flow between layers
+  dirt: [[0, 45, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 60, layers: [{ c: R, n: 480 }, { c: G, n: 480 }, { c: B, n: 480 }] }],
+  jars: [{ x0: 4, x1: 33, acc: [G], target: 400 }, { x0: 45, x1: 74, acc: [B], target: 400 }, { x0: 86, x1: 115, acc: [R], target: 400 }],
+  budget: 1500, par: 1134,
+  sol: [{ d: [[60, 40], [60, 70], [100, 152]] }, { t: 0 }, { w: 'q' }, { d: [[60, 68], [60, 104], [20, 152]] }, { t: 0 }, { w: 'q' },
+        { d: [[60, 102], [60, 152]] }, { t: 0 }, { w: 'q' }]
+ },
+ { // L9 four colors fan out from a narrow cluster of valves
+  dirt: [[0, 50, 119, 150, 1]], rocks: [[28, 112, 32, 150], [58, 112, 62, 150], [88, 112, 92, 150]],
+  srcs: [{ x: 33, layers: [{ c: R, n: 480 }] }, { x: 51, layers: [{ c: G, n: 480 }] }, { x: 69, layers: [{ c: B, n: 480 }] }, { x: 87, layers: [{ c: Y, n: 480 }] }],
+  jars: [{ x0: 3, x1: 26, acc: [R], target: 360 }, { x0: 34, x1: 56, acc: [G], target: 360 }, { x0: 64, x1: 86, acc: [B], target: 360 }, { x0: 94, x1: 116, acc: [Y], target: 360 }],
+  budget: 2300, par: 1906,
+  sol: [{ d: [[33, 46], [33, 60], [14, 152]] }, { d: [[51, 46], [51, 100], [45, 152]] }, { d: [[69, 46], [69, 100], [75, 152]] }, { d: [[87, 46], [87, 60], [106, 152]] },
+        { t: 0 }, { t: 1 }, { t: 2 }, { t: 3 }, { w: 'q' }]
+ },
+ { // L10 split and mix: yellow goes to its jar first, then joins blue in the green jar
+  dirt: [[0, 50, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 30, layers: [{ c: Y, n: 480 }, { c: Y, n: 300 }] }, { x: 90, layers: [{ c: B, n: 400 }] }],
+  jars: [{ x0: 4, x1: 30, acc: [Y], target: 400 }, { x0: 50, x1: 79, acc: [Y, B], target: 400, mix: true, needEach: 120 }],
+  budget: 1700, par: 1385,
+  sol: [{ d: [[30, 46], [30, 60], [16, 152]] }, { t: 0 }, { w: 'q' },
+        { d: [[30, 58], [30, 90], [62, 124], [62, 152]] }, { d: [[90, 46], [90, 90], [68, 124], [66, 152]] }, { t: 0 }, { t: 1 }, { w: 'q' }]
+ },
+ { // L11 rock lanes, mirrored and tighter
+  dirt: [[0, 50, 119, 150, 1]],
+  rocks: [[81, 78, 111, 96], [49, 92, 69, 108], [7, 104, 35, 120]],
+  srcs: [{ x: 97, layers: [{ c: B, n: 520 }] }, { x: 59, layers: [{ c: Y, n: 520 }] }, { x: 21, layers: [{ c: R, n: 520 }] }],
+  jars: [{ x0: 84, x1: 113, acc: [B], target: 400 }, { x0: 45, x1: 74, acc: [Y], target: 400 }, { x0: 6, x1: 35, acc: [R], target: 400 }],
+  budget: 1900, par: 1601,
+  sol: [
+   { d: [[97, 46], [97, 52], [73, 76], [73, 100], [97, 124], [99, 152]] },
+   { d: [[59, 46], [59, 66], [39, 86], [39, 112], [59, 132], [59, 152]] },
+   { d: [[21, 46], [21, 88], [3, 106], [3, 124], [19, 140], [21, 152]] },
+   { t: 0 }, { t: 1 }, { t: 2 }, { w: 'q' }]
+ },
+ { // L12 finale: both sources feed their own jar, then both are re-routed into the shared green jar
+  dirt: [[0, 50, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 30, layers: [{ c: Y, n: 460 }, { c: Y, n: 300 }] }, { x: 90, layers: [{ c: B, n: 460 }, { c: B, n: 300 }] }],
+  jars: [{ x0: 4, x1: 27, acc: [Y], target: 380 }, { x0: 46, x1: 73, acc: [Y, B], target: 400, mix: true, needEach: 150 }, { x0: 92, x1: 115, acc: [B], target: 380 }],
+  budget: 2150, par: 1762,
+  sol: [{ d: [[30, 46], [30, 60], [15, 152]] }, { d: [[90, 46], [90, 60], [104, 152]] }, { t: 0 }, { t: 1 }, { w: 'q' },
+        { d: [[30, 58], [30, 90], [56, 124], [56, 152]] }, { d: [[90, 58], [90, 90], [64, 124], [64, 152]] }, { t: 0 }, { t: 1 }, { w: 'q' }]
+ },
+ { // L13 the gate: rock wall with one gap; the second layer drops straight down the gap shaft
+  dirt: [[0, 46, 119, 150, 1]], rocks: [[0, 92, 44, 106], [76, 92, 119, 106]],
+  srcs: [{ x: 15, layers: [{ c: R, n: 480 }, { c: G, n: 480 }] }],
+  jars: [{ x0: 45, x1: 74, acc: [G], target: 400 }, { x0: 84, x1: 113, acc: [R], target: 400 }],
+  budget: 1100, par: 816,
+  sol: [{ d: [[15, 42], [15, 50], [50, 90], [58, 100], [62, 108], [98, 152]] }, { t: 0 }, { w: 'q' }, { d: [[62, 106], [62, 152]] }, { t: 0 }, { w: 'q' }]
+ },
+ { // L14 relay: both layered sources first merge into the green jar, then each drops into its own jar
+  dirt: [[0, 50, 119, 150, 1]], rocks: [],
+  srcs: [{ x: 20, layers: [{ c: Y, n: 300 }, { c: R, n: 440 }] }, { x: 100, layers: [{ c: B, n: 260 }, { c: G, n: 480 }] }],
+  jars: [{ x0: 4, x1: 27, acc: [R], target: 380 }, { x0: 46, x1: 73, acc: [Y, B], target: 400, mix: true, needEach: 120 }, { x0: 92, x1: 115, acc: [G], target: 380 }],
+  budget: 2150, par: 1722,
+  sol: [{ d: [[20, 46], [20, 60], [48, 100], [56, 124], [56, 152]] }, { d: [[100, 46], [100, 60], [70, 100], [64, 124], [64, 152]] }, { t: 0 }, { t: 1 }, { w: 'q' },
+        { d: [[20, 58], [20, 152]] }, { d: [[100, 58], [100, 152]] }, { t: 0 }, { t: 1 }, { w: 'q' }]
+ }
+];
+// V2 level names / ideas (Russian)
+var META = [
+ ['Первая копка', 'Проведи канал и нажми на кран'], ['Под гору', 'Круче 45\u00b0, иначе песок встанет'],
+ ['Не смешивай', 'Камни перекрывают прямую'], ['Смена русла', 'Сначала красный, потом перекопай для зелёного'],
+ ['Три русла', 'Мало копок: обходи острова'], ['Сделай зелёный', 'Жёлтый и синий встречаются в зелёной банке'],
+ ['Вокруг камня', 'Синий вправо, жёлтый влево'], ['Тройной слой', 'Три слоя: перекопай дважды'],
+ ['Веер', 'Четыре цвета, четыре стены'], ['Раздели и слей', 'Жёлтый в свою банку, потом к синему'],
+ ['Зеркало', 'Те же острова в другую сторону'], ['Двойной микс', 'Заполни боковые, потом среднюю'],
+ ['Горлышко', 'Всё течёт через одну щель'], ['Эстафета', 'Сначала слей, потом раздели слои']
+];
+V2L.forEach(function (l, i) { l.name = META[i][0]; l.idea = META[i][1]; l.id = 'v2-' + (i + 1); l.kind = 'classic'; });
+// V3 order: refresher (3 best V2 levels) -> 6 new mechanic levels -> the remaining 11 V2 levels
+var NEWL = [];
+NEWL.push({ // N1 water + wet sand: the first grains are junk; wet them, dig them out
+  id: 'n1-wash', kind: 'water', name: 'Промывка', idea: 'Вода склеивает песок: мокрый песок можно выкопать',
+  dirt: [[0, 50, 119, 150, 1]], rocks: [], soft: true,
+  srcs: [{ x: 38, layers: [{ c: B, n: 60 }, { c: Y, n: 440 }] }, { x: 52, layers: [{ c: WAT, n: 160 }] }],
+  jars: [{ x0: 45, x1: 74, acc: [Y], target: 340 }],
+  budget: 1000, hint: null,
+  sol: [{ d: [[38, 46], [38, 60], [56, 100], [56, 152]] }, { d: [[52, 46], [52, 152]] }, { t: 0 }, { w: 'q' }, { t: 1 }, { w: 150 }, { t: 1 }, { w: 'q' },
+        { d: [[47, 201], [73, 201], [73, 205], [47, 205], [47, 209], [73, 209]] }, { t: 0 }, { w: 'q' }]
+});
+NEWL.push({ // N2 gate: swipe the switch while the flow runs
+  id: 'n2-gate', kind: 'gate', name: 'Затвор', idea: 'Свайпай затвор, пока течёт: красный влево, зелёный вправо',
+  dirt: [[0, 50, 119, 150, 1]], rocks: [], soft: true, tol: 0.3,
+  holes: [[58, 50, 62, 66], [44, 62, 76, 86]], flaps: [{ x: 60, y: 72, half: 8, state: -1 }],
+  srcs: [{ x: 60, cont: true, rate: 0.5, layers: [{ c: R, n: 120 }, { c: G, n: 120 }, { c: R, n: 120 }, { c: G, n: 120 }] }],
+  jars: [{ x0: 6, x1: 35, acc: [R], target: 170 }, { x0: 84, x1: 113, acc: [G], target: 170 }],
+  budget: 900, hint: null,
+  sol: [{ d: [[50, 84], [46, 100], [20, 152]] }, { d: [[70, 84], [74, 100], [98, 152]] }, { t: 0 }, { w: 140 }, { g: [0, 1] }, { w: 120 }, { g: [0, -1] }, { w: 120 }, { g: [0, 1] }, { w: 'q' }]
+});
+NEWL.push({ // N3 cave-in: the loose roof gives way under the sand
+  id: 'n3-cavein', kind: 'cavein', name: 'Обвал', idea: 'Рыхлая кровля рухнет под песком; мусор в банку нельзя',
+  dirt: [[0, 50, 119, 150, 1]], loose: [[44, 50, 76, 58]], k0: 40, rocks: [], holes: [[45, 59, 75, 88]],
+  srcs: [{ x: 60, layers: [{ c: Y, n: 1100 }] }],
+  jars: [{ x0: 45, x1: 74, acc: [Y], target: 300 }],
+  budget: 900, hint: null,
+  sol: [{ d: [[46, 80], [40, 84], [38, 100], [44, 124], [56, 150]] }, { t: 0 }, { w: 'q' }]
+});
+NEWL.push({ // N4 water + cave-in: soak the roof first, then dig straight down
+  id: 'n4-soak', kind: 'water', name: 'Размочить кровлю', idea: 'Вода делает рыхлый грунт прочным: кровля устоит',
+  dirt: [[0, 50, 119, 150, 1]], loose: [[44, 50, 76, 58]], k0: 40, rocks: [], holes: [[45, 59, 75, 88]],
+  srcs: [{ x: 64, layers: [{ c: Y, n: 560 }] }, { x: 50, layers: [{ c: WAT, n: 120 }] }],
+  jars: [{ x0: 45, x1: 74, acc: [Y], target: 300 }],
+  budget: 900, hint: null,
+  sol: [{ t: 1 }, { w: 100 }, { t: 1 }, { w: 'q' }, { w: 240 }, { d: [[64, 46], [64, 150]] }, { t: 0 }, { w: 'q' }]
+});
+NEWL.push({ // N5 gate + water: the left jar takes only DRY sand, the stream carries water slugs -> send water down the drain
+  id: 'n5-dry', kind: 'gate+water', name: 'Сухая банка', idea: 'Банка берёт только сухой песок: воду отправляй в слив',
+  dirt: [[0, 50, 119, 150, 1]], rocks: [[57, 78, 63, 86]], soft: true, tol: 0.25, dry: true,
+  holes: [[58, 50, 62, 66], [44, 62, 76, 86]], flaps: [{ x: 60, y: 72, half: 8, state: -1 }],
+  srcs: [{ x: 60, cont: true, rate: 0.5, layers: [{ c: Y, n: 100 }, { c: WAT, n: 40 }, { c: Y, n: 100 }, { c: WAT, n: 40 }, { c: Y, n: 100 }] }],
+  jars: [{ x0: 6, x1: 35, acc: [Y], target: 220 }],
+  budget: 900, hint: null,
+  sol: [{ d: [[50, 84], [46, 100], [20, 152]] }, { d: [[70, 84], [74, 100], [98, 152]] }, { t: 0 }, { w: 90 }, { g: [0, 1] }, { w: 75 }, { g: [0, -1] }, { w: 65 }, { g: [0, 1] }, { w: 75 }, { g: [0, -1] }, { w: 'q' }]
+});
+NEWL.push({ // N6 finale: auto sand stream + gate + water + loose roof
+  id: 'n6-all', kind: 'all', name: 'Всё сразу', idea: 'Песок не остановить: затвор, вода и рыхлая кровля',
+  dirt: [[0, 50, 119, 150, 1]], loose: [[38, 50, 58, 58]], k0: 40, rocks: [], holes: [[39, 59, 57, 88], [67, 50, 71, 150]],
+  flaps: [{ x: 60, y: 38, half: 8, state: 1 }],
+  srcs: [{ x: 60, auto: true, cont: true, rate: 0.5, layers: [{ c: Y, n: 800 }] }, { x: 44, layers: [{ c: WAT, n: 110 }] }],
+  jars: [{ x0: 32, x1: 61, acc: [Y], target: 300 }],
+  budget: 900, hint: null,
+  sol: [{ t: 1 }, { w: 90 }, { t: 1 }, { w: 200 }, { d: [[46, 48], [46, 150]] }, { g: [0, -1] }, { w: 'q' }]
+});
+//@@NEWLEVELS@@
+var LEVELS = [V2L[0], V2L[3], V2L[12]].concat(NEWL).concat([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 13].map(function (k) { return V2L[k]; }));
+var NEW0 = 3, NEWN = NEWL.length;   // index of the first new level
+
+// ------------------------------------------------------------------ canvas
+var canvas = document.getElementById('c');
+var ctx = canvas.getContext('2d');
+var off = document.createElement('canvas'); off.width = W; off.height = H;
+var octx = off.getContext('2d');
+var img = octx.createImageData(W, H);
+var buf = new Uint32Array(img.data.buffer);
+var mid = document.createElement('canvas'); mid.width = W / 2; mid.height = H / 2; var mctx = mid.getContext('2d');
+var bloom = document.createElement('canvas'); bloom.width = W / 4; bloom.height = H / 4; var bctx = bloom.getContext('2d');
+var sc = 1, dpr = 1;
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 3);
+  var vw = window.innerWidth || 360, vh = window.innerHeight || 640;
+  sc = Math.min(vw / VW, vh / VH);
+  canvas.style.width = Math.floor(VW * sc) + 'px';
+  canvas.style.height = Math.floor(VH * sc) + 'px';
+  canvas.width = Math.round(VW * sc * dpr);
+  canvas.height = Math.round(VH * sc * dpr);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ------------------------------------------------------------------ color LUTs
+function pack(r, g, b) { r = Math.max(0, Math.min(255, r | 0)); g = Math.max(0, Math.min(255, g | 0)); b = Math.max(0, Math.min(255, b | 0)); return ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0; }
+var sandLut = new Uint32Array(5 * 16);
+for (var c = 1; c <= 4; c++) for (var v = 0; v < 16; v++) {
+  var br = 0.8 + (v & 7) * 0.055 + (v >= 8 ? 0.13 : 0);
+  sandLut[c * 16 + v] = pack(COLS[c][0] * br, COLS[c][1] * br, COLS[c][2] * br);
+}
+// V2 sand LUT: index (colour << 6) | f ; f bits0-2 variation, bit3 lit top, bit4 shaded (next to wall), bit5 sparkle
+var sandLut2 = new Uint32Array(6 * 64), wetLut = new Uint32Array(6 * 64);
+for (var c3 = 1; c3 <= 5; c3++) for (var f3 = 0; f3 < 64; f3++) {
+  var b3 = 0.84 + (f3 & 7) * 0.045 + ((f3 & 8) ? 0.16 : 0) - ((f3 & 16) ? 0.16 : 0), q3 = (f3 & 32) ? 0.7 : 0;
+  var r3 = COLS[c3][0] * b3, g3 = COLS[c3][1] * b3, bl3 = COLS[c3][2] * b3;
+  if (f3 & 8) { r3 += 10; g3 += 10; bl3 += 10; }
+  sandLut2[(c3 << 6) + f3] = pack(r3 + (255 - r3) * q3, g3 + (255 - g3) * q3, bl3 + (255 - bl3) * q3);
+  // wet sand: darker, more saturated, cool sheen on the lit top
+  wetLut[(c3 << 6) + f3] = pack(r3 * 0.58 + ((f3 & 8) ? 20 : 0), g3 * 0.6 + ((f3 & 8) ? 26 : 0), bl3 * 0.66 + ((f3 & 8) ? 44 : 6));
+}
+var looseLut = new Uint32Array(256), flapLut = new Uint32Array(64), waterLut = new Uint32Array(4 * 16);
+for (var n5 = 0; n5 < 256; n5++) {
+  var k5 = (n5 - 128) / 128, lr = 168 + k5 * 12, lg = 128 + k5 * 10, lb = 92 + k5 * 8;
+  if (n5 > 238) { lr = 214; lg = 190; lb = 150; } else if (n5 < 22) { lr = 96; lg = 70; lb = 52; }
+  looseLut[n5] = pack(lr, lg, lb);
+}
+for (var f5 = 0; f5 < 64; f5++) { var m5 = 120 + f5 * 2.2; flapLut[f5] = pack(m5 * 0.8, m5 * 0.92, m5 + 24); }
+for (var w5 = 0; w5 < 4; w5++) for (var v5 = 0; v5 < 16; v5++) {
+  var wb = 0.82 + v5 * 0.02 + (w5 === 1 ? 0.32 : 0);   // w5 = 1: surface (open above) is lighter
+  waterLut[w5 * 16 + v5] = pack(46 * wb + (w5 === 1 ? 70 : 0), 150 * wb + (w5 === 1 ? 50 : 0), 236 * wb);
+}
+var dirtLut = new Uint32Array(4 * 4 * 256);
+for (var m = 0; m < 4; m++) for (var band = 0; band < 4; band++) for (var n = 0; n < 256; n++) {
+  var k = (n - 128) / 128, dr = 128 + band * 3 + k * 9, gg = 88 + band * 2 + k * 7, bb = 56 + k * 5;
+  if (n >= 250) { dr = 156; gg = 132; bb = 104; }
+  else if (n <= 5) { dr = 96; gg = 64; bb = 42; }
+  if (m === 1) { dr += 38; gg += 30; bb += 20; } else if (m === 2) { dr -= 38; gg -= 30; bb -= 22; } else if (m === 3) { dr -= 16; gg -= 13; bb -= 9; }
+  dirtLut[((m * 4 + band) << 8) + n] = pack(dr, gg, bb);
+}
+var rockLut = new Uint32Array(2 * 256);
+for (var m2 = 0; m2 < 2; m2++) for (var n2 = 0; n2 < 256; n2++) {
+  var k2 = (n2 - 128) / 128, base = 98 + k2 * 14 + (m2 ? 30 : 0);
+  rockLut[(m2 << 8) + n2] = pack(base, base + 4, base + 16);
+}
+var tunLut = new Uint32Array(5 * 256); // dug-out tunnel: darker the more walls around the cell
+for (var nn = 0; nn < 5; nn++) for (var n4 = 0; n4 < 256; n4++) {
+  var k4 = (n4 - 128) / 128;
+  tunLut[(nn << 8) + n4] = pack(78 - nn * 13 + k4 * 4, 54 - nn * 10 + k4 * 3, 70 - nn * 9 + k4 * 4);
+}
+var bgLut = new Uint32Array(H * 4), pitLut = new Uint32Array(4);
+for (var y = 0; y < H; y++) {
+  var f = y / H;
+  for (var q = 0; q < 4; q++) bgLut[y * 4 + q] = pack(46 + f * 22 + q * 2, 34 + f * 14 + q * 2, 70 - f * 14 + q * 2);
+}
+for (var q2 = 0; q2 < 4; q2++) pitLut[q2] = pack(18 + q2, 12 + q2, 26 + q2);
+
+// ------------------------------------------------------------------ game state
+var lvIndex = 0, lv = null, srcs = [], jars = [], hasLoose = false, surveyOpen = false, levelOpen = false, gateDrag = -1, lastCollapseT = -1e9, gdx = 0;
+var status = 'playing', failReason = '', ovT = 0;
+var budget = 0, budgetMax = 1, dugTotal = 0, lost = 0;
+var timeMs = 0, actions = 0, firstAction = false, attempts = {};
+var frameNo = 0, simAcc = 0, quietFrames = 0, stallT = 0, movedAvg = 0, idleT = 0, lastAct = 0;
+var particles = [], solver = null, shakeT = 0, flashT = 0;
+var lastMistakeT = 0, lastMistakeWrong = 0;
+var strokeCells = [], lastStroke = null, meterPulse = 0, lastVib = 0, lastEmptySnd = 0, introT = 0, menuOpen = false;
+var fx = 0, fy = 0, touchMode = false, dirX = 0, dirY = 0, flat = false, BRUSH_DY = 38, renderTick = 0, stars = {}, lastStars = 0;
+var dragging = false, px = 0, py = 0, ppx = 0, ppy = 0, hasPrev = false;
+var gMoved = false, debug = false, perf = { fps: 60, sim: 0, rend: 0 }, frameTimes = [];
+var muted = false, tutDone = false, tutStarted = false, reached = 0, badgeTaps = [];
+var PREVIEW = (A.source === 'preview');
+var PFX = 'sand-channel-v3_';
+function store(k, v) { if (PREVIEW) return; try { localStorage.setItem(PFX + k, v); } catch (e) {} }
+var firstPlay = 0, daysSinceFirst = 0;
+try {
+  muted = localStorage.getItem(PFX + 'muted') === '1';
+  tutDone = localStorage.getItem(PFX + 'tut') === '1';
+  reached = parseInt(localStorage.getItem(PFX + 'reached') || '0', 10) || 0;
+  stars = JSON.parse(localStorage.getItem(PFX + 'stars') || '{}') || {};
+  firstPlay = parseInt(localStorage.getItem(PFX + 'first') || '0', 10) || 0;
+} catch (e) {}
+if (!firstPlay) { firstPlay = Date.now(); store('first', String(firstPlay)); }
+daysSinceFirst = Math.floor((Date.now() - firstPlay) / 86400000);
+if (!HEADLESS) A.track('session_start', { daysSinceFirst: daysSinceFirst, firstPlay: firstPlay });
+
+function flapCells(f, st) {
+  var out = [];
+  for (var c = f.x - f.half; c <= f.x + f.half; c++) {
+    var yc = st < 0 ? f.y - (c - f.x) : f.y + (c - f.x);
+    for (var r = 0; r < 3; r++) out.push((yc + r) * W + c);
+  }
+  return out;
+}
+function setFlap(f, st, silent) {
+  var i, k;
+  if (f.cells) for (k = 0; k < f.cells.length; k++) { i = f.cells[k]; if (t[i] === FLAP) t[i] = EMPTY; }
+  f.cells = flapCells(f, st); f.state = st;
+  for (k = 0; k < f.cells.length; k++) {
+    i = f.cells[k];
+    if (t[i] === SAND || t[i] === WATER || t[i] === WET) { // push displaced grains up out of the way
+      var j = i - W, n = 0; while (n < 14 && j > 0 && t[j] !== EMPTY) { j -= W; n++; }
+      if (j > 0 && t[j] === EMPTY) { t[j] = t[i]; a[j] = a[i]; } else if (t[i] === WATER) waterLive--;
+    }
+    if (t[i] === EMPTY || t[i] === SAND || t[i] === WATER || t[i] === WET) { t[i] = FLAP; a[i] = 0; }
+  }
+}
+function flapSet(k, st, silent) {
+  var f = flaps[k]; if (!f || f.state === st) return false; f.touched = true;
+  setFlap(f, st); f.turn = 1; sfx('valve');
+  if (!silent) { noteAction('gate'); mech('gate'); }
+  return true;
+}
+function flapZone(f) { return [(f.x - f.half - 6) * CELL, SIM_Y + (f.y - f.half - 6) * CELL, (f.x + f.half + 7) * CELL, SIM_Y + (f.y + f.half + 2) * CELL]; }
+
+function loadLevel(i, silent) {
+  i = Math.max(0, Math.min(LEVELS.length - 1, i | 0));
+  if (!silent) leaveLevel('switch');
+  lvIndex = i; lv = LEVELS[i];
+  t.fill(0); a.fill(0); dugMask.fill(0);
+  rs = 2463534242 ^ ((i + 1) * 2654435761); if (!rs) rs = 1;
+  waterLive = 0; mixed = false; simSpeed = 1; mechSeen = {}; SIM_T = 0; hasLoose = !!(lv.loose && lv.loose.length);
+  lv.dirt.forEach(function (r) {
+    for (var x = r[0]; x <= r[2]; x++) {
+      var top = r[1] + (r[4] ? Math.floor(1.2 + 1.2 * Math.sin(x * 0.21) + 0.8 * Math.sin(x * 0.07 + 1)) : 0);
+      for (var y = top; y <= r[3]; y++) t[y * W + x] = DIRT;
+    }
+  });
+  (lv.loose || []).forEach(function (r) {
+    for (var y = r[1]; y <= r[3]; y++) for (var x = r[0]; x <= r[2]; x++) { t[y * W + x] = LOOSE; a[y * W + x] = 0; }
+    for (var x2 = r[0]; x2 <= r[2]; x2++) for (var y2 = r[1] - 1; y2 >= 0 && t[y2 * W + x2] === DIRT; y2--) t[y2 * W + x2] = LOOSE;   // the wavy dirt cap above the rect is loose too
+  });
+  (lv.holes || []).forEach(function (r) { for (var y = r[1]; y <= r[3]; y++) for (var x = r[0]; x <= r[2]; x++) { t[y * W + x] = EMPTY; dugMask[y * W + x] = 1; } });
+  lv.rocks.forEach(function (r) { for (var y = r[1]; y <= r[3]; y++) for (var x = r[0]; x <= r[2]; x++) t[y * W + x] = ROCK; });
+  zoneX.fill(-1); mixZone.fill(0);
+  jars = lv.jars.map(function (j, k) {
+    for (var x = j.x0; x <= j.x1; x++) { zoneX[x] = k; if (j.mix) mixZone[x] = 1; }
+    for (var y = WALL_TOP; y < H; y++) { t[y * W + j.x0 - 1] = ROCK; t[y * W + j.x1 + 1] = ROCK; }
+    return { x0: j.x0, x1: j.x1, acc: j.acc, target: j.target, mix: !!j.mix, needEach: j.needEach || 0, own: 0, wrong: 0, per: [0, 0, 0, 0, 0, 0], disp: 0, done: false, flash: 0 };
+  });
+  flaps = (lv.flaps || []).map(function (f) { var o = { x: f.x, y: f.y, half: f.half || 9, state: 0, cells: null, turn: 0, dispS: f.state || -1 }; setFlap(o, f.state || -1); o.dispS = o.state; return o; });
+  (lv.pockets || []).forEach(function (r) { for (var y = r[1]; y <= r[3]; y++) for (var x = r[0]; x <= r[2]; x++) { t[y * W + x] = SAND; a[y * W + x] = r[4] | (((rnd() * 8) | 0) << 3); } });
+  srcs = lv.srcs.map(function (s) {
+    var total = 0; s.layers.forEach(function (l) { total += l.n; });
+    return { x: s.x, layers: s.layers, li: 0, layerLeft: s.layers[0].n, left: total, total: total, open: !!s.auto, auto: !!s.auto, wheel: 0, ever: false, cont: !!s.cont, rate: s.rate || 0 };
+  });
+  status = 'playing'; failReason = ''; ovT = 0; surveyOpen = false;
+  budgetMax = budget = lv.budget; dugTotal = 0; lost = 0;
+  timeMs = 0; actions = 0; firstAction = false; simAcc = 0; quietFrames = 0; stallT = 0; idleT = 0; lastCollapseT = -1e9;
+  particles.length = 0; strokeCells = []; lastStroke = null; introT = 3.6; menuOpen = false; lastStars = 0; solver = null; dragging = false; gateDrag = -1; hasPrev = false; lastMistakeWrong = 0; lastMistakeT = 0;
+  attempts[i] = (attempts[i] || 0) + 1;
+  levelOpen = !silent && !HEADLESS;
+  if (!silent && !HEADLESS) {
+    A.track('level_start', { level: i, lid: lv.id, attempt: attempts[i] });
+    if (i === 0 && !tutDone && !tutStarted) { tutStarted = true; A.track('tutorial_start'); }
+  }
+  return state();
+}
+
+// leaving a level that was started but not completed (menu / finish / closing the page) = level_quit
+function leaveLevel(reason) {
+  if (!levelOpen || HEADLESS) return;
+  levelOpen = false;
+  if (status === 'playing' && actions > 0) A.track('level_quit', { level: lvIndex, lid: lv && lv.id, timeMs: Math.round(timeMs), actions: actions, reason: reason, attempt: attempts[lvIndex] });
+}
+function mech(kind) {
+  if (HEADLESS) return;
+  var k = kind + ':' + lvIndex, now = performance.now();
+  if (kind === 'cavein' || kind === 'water') { if (mechSeen[k] && now - mechSeen[k] < 4000) return; }
+  mechSeen[k] = now;
+  A.track('mechanic_use', { kind: kind, level: lvIndex, lid: lv && lv.id, flowing: srcs.some(function (s) { return s.open; }) });
+}
+
+// ------------------------------------------------------------------ simulation
+function emitStep() {
+  var e = 0;
+  for (var k = 0; k < srcs.length; k++) {
+    var s = srcs[k];
+    if (!s.open || s.left <= 0) continue;
+    var l = s.layers[s.li], isW = l.c === WAT;
+    if (s.rate && rnd() > s.rate) continue;   // slow sources (gate levels) release a single grain with probability `rate` per step
+    var x = s.x + ((rnd() * 3) | 0) - 1, idx = SRC_Y * W + x;
+    if (t[idx] !== EMPTY) continue;
+    if (isW) { t[idx] = WATER; waterLive++; } else { t[idx] = SAND; a[idx] = l.c | (((rnd() * 8) | 0) << 3); }
+    s.left--; s.layerLeft--; e++;
+    // denser stream: about every second step a second grain is released one row higher (same total supply, 1.5x faster pour)
+    if (!s.rate && s.layerLeft > 0 && rnd() < 0.5) {
+      var x2 = s.x + ((rnd() * 3) | 0) - 1, idx2 = (SRC_Y - 1) * W + x2;
+      if (t[idx2] === EMPTY) { if (isW) { t[idx2] = WATER; waterLive++; } else { t[idx2] = SAND; a[idx2] = l.c | (((rnd() * 8) | 0) << 3); } s.left--; s.layerLeft--; e++; }
+    }
+    if (s.layerLeft <= 0) {
+      s.li++;
+      if (s.li < s.layers.length) { s.layerLeft = s.layers[s.li].n; if (!s.cont) { s.open = false; s.paused = true; } }
+      else s.open = false;
+    }
+  }
+  return e;
+}
+
+function swapCells(i, j) { var tt = t[i], aa = a[i]; t[i] = t[j]; a[i] = a[j]; t[j] = tt; a[j] = aa; }
+
+function simStep() {
+  var moved = 0, wl = waterLive > 0;
+  for (var y = H - 2; y >= 0; y--) {
+    var row = y * W, lr = ((y + frameNo) & 1) === 0;
+    for (var k = 0; k < W; k++) {
+      var x = lr ? k : W - 1 - k, i = row + x, v = t[i];
+      if (v === EMPTY || v === ROCK || v === DIRT || v === LOOSE || v === FLAP) continue;
+      var b = i + W, d = -1;
+      if (v === SAND) {
+        var below = t[b];
+        if (below === EMPTY) d = b;
+        else if (below === WATER) { if (rnd() < 0.55) { swapCells(i, b); moved++; } continue; }   // sinks slowly through water
+        else if (rnd() < 0.5) {
+          if (x > 0 && t[b - 1] === EMPTY) d = b - 1; else if (x < W - 1 && t[b + 1] === EMPTY) d = b + 1;
+        } else {
+          if (x < W - 1 && t[b + 1] === EMPTY) d = b + 1; else if (x > 0 && t[b - 1] === EMPTY) d = b - 1;
+        }
+        if (d < 0) {
+          if (t[b] === FLAP) continue;   // the steel ramp is slick: nothing sticks to it
+          // resting sand next to water slowly turns into wet sand (sticks, stops flowing); wetting eats some of the water
+          if (wl && rnd() < WET_P) {
+            var wi = -1;
+            if (t[b] === WATER) wi = b; else if (x > 0 && t[i - 1] === WATER) wi = i - 1; else if (x < W - 1 && t[i + 1] === WATER) wi = i + 1; else if (y > 0 && t[i - W] === WATER) wi = i - W;
+            if (wi >= 0) { t[i] = WET; a[i] = (a[i] & 63) | 192; if (rnd() < 0.4) { t[wi] = EMPTY; waterLive--; } mixed = true; }
+          }
+          continue;
+        }
+        t[d] = SAND; a[d] = a[i]; t[i] = EMPTY; a[i] = 0; moved++;
+        if (y + 1 >= WALL_TOP && zoneX[d - (y + 1) * W] < 0) { t[d] = EMPTY; a[d] = 0; lost++; }
+      } else if (v === WET) {
+        // wet sand is heavy: falls straight down only, sinks through water, otherwise stays put
+        var bw = t[b], am = a[i] >> 6;
+        if (am > 0 && rnd() < WICK_P) {   // moisture creeps through the pile for a few cells
+          var q = (rnd() * 4) | 0, ni = q === 0 ? i - W : q === 1 ? b : q === 2 ? i - 1 : i + 1;
+          if (!(q === 2 && x === 0) && !(q === 3 && x === W - 1) && t[ni] === SAND) { t[ni] = WET; a[ni] = (a[ni] & 63) | ((am - 1) << 6); }
+        }
+        if (bw === EMPTY) { t[b] = WET; a[b] = a[i]; t[i] = EMPTY; a[i] = 0; moved++; if (y + 1 >= WALL_TOP && zoneX[b - (y + 1) * W] < 0) { t[b] = EMPTY; a[b] = 0; lost++; } }
+        else if (bw === WATER) { swapCells(i, b); moved++; }
+        else if (wl && y > 0 && t[i - W] === WATER && x > 0 && t[i - 1] === WATER && x < W - 1 && t[i + 1] === WATER && rnd() < FLUSH_P) { t[i] = SAND; a[i] &= 63; moved++; } // drowned in water: washed loose again
+      } else { // WATER
+        if (y >= WALL_TOP && (zoneX[x] < 0 || rnd() < 0.02)) { t[i] = EMPTY; waterLive--; continue; }   // drains away: instantly in the pit, slowly inside jars (so it can wash the sand there)
+        var bt = t[b], wn = -1;
+        if (bt === SAND && t[b + W] !== EMPTY && t[b + W] !== FLAP) wn = b; else if (x > 0 && t[i - 1] === SAND && t[i - 1 + W] !== EMPTY && t[i - 1 + W] !== FLAP) wn = i - 1; else if (x < W - 1 && t[i + 1] === SAND && t[i + 1 + W] !== EMPTY && t[i + 1 + W] !== FLAP) wn = i + 1;   // only sand that is lying still gets soaked
+        if (wn >= 0 && rnd() < WATER_WET_P) {   // water touching sand soaks it into wet sand (and gets used up doing so)
+          t[wn] = WET; a[wn] = (a[wn] & 63) | 192; mixed = true;
+          if (rnd() < 0.5) { t[i] = EMPTY; waterLive--; continue; }
+        }
+        if (bt === EMPTY) {
+          var b2 = b + W;
+          if (y + 2 < H - 1 && t[b2] === EMPTY) { t[b2] = WATER; t[i] = EMPTY; } else { t[b] = WATER; t[i] = EMPTY; }
+          moved++; continue;
+        }
+        var dr = rnd() < 0.5 ? 1 : -1, tried = 0, did = false;
+        while (tried < 2 && !did) {
+          var xx = x + dr;
+          if (xx >= 0 && xx < W) {
+            if (t[b + dr] === EMPTY && t[i + dr] === EMPTY) { t[b + dr] = WATER; t[i] = EMPTY; did = true; }
+            else if (t[i + dr] === EMPTY) {
+              var m = 1; while (m < WATER_RUN && x + dr * (m + 1) >= 0 && x + dr * (m + 1) < W && t[i + dr * (m + 1)] === EMPTY && t[i + dr * m + W] !== EMPTY) m++;
+              // a lone film of water stays put; it only spreads when stacked up (pressure) or when there is a drop ahead
+              if ((y > 0 && t[i - W] === WATER) || t[i + dr * m + W] === EMPTY) { t[i + dr * m] = WATER; t[i] = EMPTY; did = true; }
+            } else if (t[i + dr] === SAND && xx + dr >= 0 && xx + dr < W && t[i + dr * 2] === EMPTY && rnd() < PUSH_P) {
+              // the water front shoves loose sand ahead of it (washes it along flat ground)
+              t[i + dr * 2] = SAND; a[i + dr * 2] = a[i + dr]; t[i + dr] = WATER; t[i] = EMPTY; did = true; mixed = true;
+            }
+          }
+          dr = -dr; tried++;
+        }
+        if (did) moved++;
+        else if (t[i - W] !== WATER && rnd() < EVAP_P) { t[i] = EMPTY; waterLive--; }   // the top of a still puddle slowly dries up
+      }
+    }
+  }
+  return moved;
+}
+
+// crumbly soil: a LOOSE cell with nothing under it falls after a short delay unless a hard neighbour (or a supported loose neighbour) holds it sideways.
+// sand lying on top (load) shortens the delay and weakens the hold. Water soaks loose soil into ordinary dirt (stabilises it).
+function looseStep() {
+  var collapsed = 0, K0 = lv.k0 || 3;
+  for (var y = H - 2; y >= 0; y--) {
+    var row = y * W;
+    for (var x = 0; x < W; x++) {
+      var i = row + x;
+      if (t[i] !== LOOSE) continue;
+      var bt = t[i + W];
+      // soaking
+      if (waterLive > 0 && ((x > 0 && t[i - 1] === WATER) || (x < W - 1 && t[i + 1] === WATER) || (y > 0 && t[i - W] === WATER) || bt === WATER)) {
+        if (rnd() < SOAK_P) {
+          t[i] = DIRT; a[i] = 0; dugMask[i] = 0; mixed = true;
+          // seepage: the damp spreads through the loose soil around the contact point and firms it up
+          for (var sy = -3; sy <= 7; sy++) for (var sx = -4; sx <= 4; sx++) {
+            var qy = y + sy, qx = x + sx; if (qy < 0 || qy >= H || qx < 0 || qx >= W) continue;
+            var qi = qy * W + qx; if (t[qi] === LOOSE) { t[qi] = DIRT; a[qi] = 0; }
+          }
+          continue;
+        }
+      }
+      if (bt !== EMPTY && bt !== WATER) { a[i] = 0; continue; }
+      var load = false;   // sand piled anywhere above in the same loose column presses on this cell
+      for (var u = 1, ui = i - W; u <= 16 && ui >= 0; u++, ui -= W) { var uc = t[ui]; if (uc === LOOSE) continue; if (uc === SAND || uc === WET || uc === WATER) load = true; break; }
+      var K = load ? 1 : K0, held = false;
+      for (var s = -1; s <= 1 && !held; s += 2) {
+        for (var kk = 1; kk <= K; kk++) {
+          var xx = x + s * kk; if (xx < 0 || xx >= W) { held = true; break; }
+          var c = t[i + s * kk];
+          if (c === DIRT || c === ROCK || c === FLAP) { held = true; break; }
+          if (c === LOOSE) { var cb = t[i + s * kk + W]; if (cb !== EMPTY && cb !== WATER) { held = true; break; } continue; }
+          break;
+        }
+      }
+      if (held) { a[i] = 0; continue; }
+      a[i] += load ? 3 : 1;
+      if (a[i] >= LOOSE_DELAY) {
+        t[i] = SAND; a[i] = RUB | (((rnd() * 8) | 0) << 3); collapsed++;
+        // chain reaction: neighbours are armed and fall almost immediately if they have lost their support
+        if (y > 0 && t[i - W] === LOOSE) a[i - W] = LOOSE_DELAY - 2;
+        if (x > 0 && t[i - 1] === LOOSE) a[i - 1] = LOOSE_DELAY - 2;
+        if (x < W - 1 && t[i + 1] === LOOSE) a[i + 1] = LOOSE_DELAY - 2;
+      }
+    }
+  }
+  return collapsed;
+}
+
+function countJars() {
+  var dry = !!lv.dry;
+  for (var j = 0; j < jars.length; j++) {
+    var J = jars[j]; J.per[1] = J.per[2] = J.per[3] = J.per[4] = J.per[5] = 0;
+    for (var y = COUNT_Y; y < H; y++) for (var x = J.x0; x <= J.x1; x++) {
+      var i = y * W + x; if (t[i] === SAND || t[i] === WET) { var cc = (t[i] === WET && dry) ? 5 : (a[i] & 7); if (cc <= 5) J.per[cc]++; }   // dry levels: wet sand is spoiled = counts as a wrong grain   // rubble (5) counts as a wrong grain in every jar
+    }
+    var own = 0, tot = J.per[1] + J.per[2] + J.per[3] + J.per[4] + J.per[5];
+    J.acc.forEach(function (c) { own += J.per[c]; });
+    J.own = own; J.wrong = tot - own;
+  }
+}
+
+function toggleValve(k) {
+  var s = srcs[k]; if (!s || s.left <= 0 || s.auto) return false;   // auto sources run on their own and have no valve
+  s.open = !s.open; s.paused = false; s.ever = true; quietFrames = 0; stallT = 0;
+  sfx('valve');
+  if (s.open && s.layers[s.li].c === WAT) mech('water');
+  return true;
+}
+
+// dig: erase DIRT within radius 2.5 cells of (fx,fy) (cell units, float)
+function digAt(fx, fy) {
+  var n = 0, x0 = Math.floor(fx - 3), x1 = Math.ceil(fx + 3), y0 = Math.floor(fy - 3), y1 = Math.ceil(fy + 3);
+  for (var y = y0; y <= y1; y++) {
+    if (y < 0 || y >= H) continue;
+    for (var x = x0; x <= x1; x++) {
+      if (x < 0 || x >= W) continue;
+      var dx = x + 0.5 - fx, dy = y + 0.5 - fy;
+      if (dx * dx + dy * dy > 6.25) continue;
+      var i = y * W + x;
+      var tv = t[i];
+      if (!(tv === DIRT || tv === WET || (tv === SAND && (a[i] & 7) === RUB))) continue;
+      if (budget <= 0) { shakeT = 0.35; if (!HEADLESS) { var nw = performance.now(); if (nw - lastEmptySnd > 400) { lastEmptySnd = nw; sfx('empty'); vibe([30, 40, 30]); } } return n; }
+      t[i] = EMPTY; a[i] = 0; dugMask[i] = 1; budget--; dugTotal++; n++; strokeCells.push(i);
+      if ((n & 1) === 0 && particles.length < 300 && !HEADLESS) {
+        var col = dirtLut[(noise[i] & 255) + (((y >> 3) & 3) << 8)] ;
+        particles.push({ k: 0, x: (x + 0.5) * CELL, y: SIM_Y + (y + 0.5) * CELL, vx: (Math.random() - 0.5) * 90, vy: -40 - Math.random() * 70, l: 0.45 + Math.random() * 0.4, c: col, s: 1.5 + Math.random() * 2 });
+      }
+    }
+  }
+  if (n > 0) { stallT = 0; sfx('dig'); meterPulse = 1; if (!HEADLESS) { var nv = performance.now(); if (nv - lastVib > 55) { lastVib = nv; vibe(5); } } }
+  return n;
+}
+function digLine(x0, y0, x1, y1) {
+  var dx = x1 - x0, dy = y1 - y0, d = Math.sqrt(dx * dx + dy * dy), steps = Math.max(1, Math.ceil(d / 1.2));
+  for (var s = 0; s <= steps; s++) digAt(x0 + dx * s / steps, y0 + dy * s / steps);
+}
+function digPoly(p) { for (var i = 1; i < p.length; i++) digLine(p[i - 1][0], p[i - 1][1], p[i][0], p[i][1]); }
+
+function vibe(p) { if (muted || HEADLESS) return; try { if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate(p); } catch (e) {} }
+// undo the last finished stroke: refills only cells that are still empty (sand already in the channel stays, its ink is not refunded)
+function undoStroke() {
+  if (status !== 'playing' || !lastStroke || !lastStroke.length) return false;
+  var n = 0;
+  for (var k = 0; k < lastStroke.length; k++) { var i = lastStroke[k]; if (t[i] === EMPTY) { t[i] = DIRT; dugMask[i] = 0; n++; } }
+  budget = Math.min(budgetMax, budget + n); dugTotal -= n; lastStroke = null; stallT = 0;
+  if (n > 0) { sfx('undo'); vibe(12); noteAction('undo'); }
+  return n > 0;
+}
+function noteAction(kind) {
+  actions++; lastAct = performance.now(); idleT = 0;
+  if (HEADLESS) return;
+  if (!firstAction) { firstAction = true; A.track('first_action', { level: lvIndex }); }
+  // flowing: a source is open while the player acts (hypothesis H3 — intervening during the flow)
+  A.track('action', { level: lvIndex, kind: kind, flowing: srcs.some(function (s) { return s.open; }) });
+}
+
+function endLevel(win, reason) {
+  if (status !== 'playing') return;
+  status = win ? 'won' : 'lost'; failReason = reason || ''; ovT = 0;
+  srcs.forEach(function (s) { s.open = false; });
+  if (win) {
+    lastStars = (attempts[lvIndex] || 1) <= 1 ? 3 : (attempts[lvIndex] || 1) === 2 ? 2 : 1;   // V3: simple stars = how many tries it took
+    if (!HEADLESS) {
+      stars[lvIndex] = Math.max(stars[lvIndex] || 0, lastStars); store('stars', JSON.stringify(stars));
+      A.track('level_complete', { level: lvIndex, lid: lv.id, timeMs: Math.round(timeMs), actions: actions, attempt: attempts[lvIndex], stars: lastStars });
+      if (lvIndex === 0 && !tutDone) { tutDone = true; A.track('tutorial_complete'); store('tut', '1'); }
+      reached = Math.max(reached, Math.min(LEVELS.length - 1, lvIndex + 1));
+      store('reached', String(reached)); levelOpen = false;
+      confetti(); sfx('win');
+    }
+  } else if (!HEADLESS) {
+    A.track('level_fail', { level: lvIndex, lid: lv.id, timeMs: Math.round(timeMs), actions: actions, reason: failReason });
+    sfx('fail');
+  }
+}
+
+function update(dt) {
+  if (menuOpen) return;
+  if (introT > 0) introT -= dt;
+  if (meterPulse > 0) meterPulse = Math.max(0, meterPulse - dt * 4);
+  if (status === 'playing') {
+    timeMs += dt * 1000;
+    solverTick();
+    simAcc = Math.min(simAcc + dt * SIM_HZ * simSpeed, 6 * simSpeed);
+    var steps = simAcc | 0; simAcc -= steps;
+    var moved = 0, emitted = 0, cv = 0;
+    var t0 = performance.now();
+    for (var k = 0; k < steps; k++) {
+      emitted += emitStep(); moved += simStep(); frameNo++; SIM_T++;
+      if (hasLoose && (SIM_T & 3) === 0) cv += looseStep();
+    }
+    if (cv > 0) { qaCave += cv; emitted += cv; shakeT = Math.max(shakeT, 0.12); sfx('rumble'); if (SIM_T - lastCollapseT > 150) mech('cavein'); lastCollapseT = SIM_T; }
+    perf.sim += ((performance.now() - t0) / Math.max(1, steps) - perf.sim) * 0.1;
+    movedAvg += (moved - movedAvg) * 0.2;
+    var act = moved + emitted;
+    if (steps > 0) { if (act === 0) { quietFrames++; stallT += dt; } else { quietFrames = 0; stallT = 0; } }
+    countJars();
+    // win / fail
+    var win = true, contam = false, tol = lv.tol || 0.1;
+    for (var j = 0; j < jars.length; j++) {
+      var J = jars[j];
+      var ok = J.own >= 0.9 * J.target;
+      if (J.needEach) J.acc.forEach(function (c) { if (J.per[c] < J.needEach) ok = false; });
+      if (!ok || J.wrong > tol * J.target) win = false;
+      if (J.wrong > tol * J.target) contam = true;
+      var okDone = J.own >= 0.9 * J.target;
+      if (J.needEach) J.acc.forEach(function (c) { if (J.per[c] < J.needEach) okDone = false; });
+      if (!J.done && okDone && J.wrong <= tol * J.target) { J.done = true; J.flash = 1; sparkBurst(J); sfx('pop'); vibe([20, 30, 20]); }
+    }
+    var tw = 0; jars.forEach(function (J) { tw += J.wrong; });
+    var now = performance.now();
+    if (tw > lastMistakeWrong + 4 && now - lastMistakeT > 1500) {
+      lastMistakeT = now; lastMistakeWrong = tw; flashT = 0.4;
+      if (!HEADLESS) A.track('mistake', { level: lvIndex, wrong: tw });
+    }
+    if (win) endLevel(true);
+    else if (contam && !lv.soft) endLevel(false, 'contam');
+    else {
+      var exhausted = srcs.every(function (s) { return s.left <= 0; }) && quietFrames > 30;
+      var pending = srcs.some(function (s) { return s.left > 0 && !s.open; });
+      if (exhausted && stallT > 2.2) endLevel(false, 'sand');
+      else if (budget <= 0 && !pending && stallT > 2.2) endLevel(false, 'budget');
+    }
+    srcs.forEach(function (s) { if (s.open) s.wheel += dt * 6; });
+    flaps.forEach(function (f) { f.dispS += (f.state - f.dispS) * Math.min(1, dt * 18); if (f.turn > 0) f.turn -= dt * 3; });
+    idleT += dt;
+  } else ovT += dt;
+  for (var p = particles.length - 1; p >= 0; p--) {
+    var P = particles[p]; P.l -= dt;
+    if (P.l <= 0) { particles[p] = particles[particles.length - 1]; particles.pop(); continue; }
+    P.x += P.vx * dt; P.y += P.vy * dt; P.vy += (P.k === 2 ? 220 : 300) * dt; if (P.k === 1) P.vy -= 280 * dt;
+  }
+  if (shakeT > 0) shakeT -= dt;
+  if (flashT > 0) flashT -= dt;
+  jars.forEach(function (J) { J.disp += (Math.min(1, J.own / J.target) - J.disp) * 0.18; if (J.flash > 0) J.flash -= dt * 1.1; });
+}
+
+// solver (QA): executes the level's scripted solution through the real game rules
+function solverTick() {
+  if (!solver) return;
+  var s = solver;
+  if (s.wait !== null) {
+    if (s.wait === 'q') { if (quietFrames >= 25) s.wait = null; else return; }
+    else { if (--s.wait <= 0) s.wait = null; else return; }
+  }
+  var op = s.ops[s.i++];
+  if (!op) { solver = null; return; }
+  quietFrames = 0;
+  if (op.d) digPoly(op.d); else if (op.t !== undefined) toggleValve(op.t); else if (op.g) flapSet(op.g[0], op.g[1], true); else if (op.sp !== undefined) simSpeed = op.sp; else if (op.w !== undefined) s.wait = op.w;
+}
+
+function state() {
+  return {
+    level: lvIndex, status: status, reason: failReason, budget: budget, budgetMax: budgetMax, dug: dugTotal,
+    lost: lost, stars: lastStars, name: lv.name, par: lv.par || 0, timeMs: Math.round(timeMs), actions: actions, attempt: attempts[lvIndex] || 1,
+    jars: jars.map(function (J) { return { own: J.own, wrong: J.wrong, target: J.target, pct: Math.round(100 * Math.min(1, J.own / J.target)) }; }),
+    sources: srcs.map(function (s) { return { left: s.left, open: s.open }; }),
+    fps: Math.round(perf.fps), simMs: +perf.sim.toFixed(2), rendMs: +perf.rend.toFixed(2), solver: !!solver
+  };
+}
+
+// ------------------------------------------------------------------ particles / fx
+function confetti() {
+  for (var i = 0; i < 90; i++) {
+    var c = COLS[1 + ((Math.random() * 4) | 0)];
+    particles.push({ k: 2, x: VW / 2 + (Math.random() - 0.5) * 120, y: 250, vx: (Math.random() - 0.5) * 320, vy: -180 - Math.random() * 260, l: 1.6 + Math.random(), c: pack(c[0], c[1], c[2]), s: 2 + Math.random() * 3 });
+  }
+}
+function sparkBurst(J) {
+  var cx = (J.x0 + J.x1 + 1) / 2 * CELL, cy = SIM_Y + (WALL_TOP - 8) * CELL;
+  var jc = jarColor(J);
+  for (var i = 0; i < 34; i++) {
+    var ang = Math.random() * 6.283, sp = 40 + Math.random() * 130;
+    particles.push({ k: 1, x: cx, y: cy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 60, l: 0.7 + Math.random() * 0.6, c: pack(255, 240, 180), s: 2 + Math.random() * 2 });
+  }
+  for (var i2 = 0; i2 < 18; i2++) {
+    var an2 = -1.57 + (Math.random() - 0.5) * 1.6, sp2 = 90 + Math.random() * 120;
+    particles.push({ k: 2, x: cx + (Math.random() - 0.5) * 40, y: cy + 30, vx: Math.cos(an2) * sp2 * 0.6, vy: Math.sin(an2) * sp2, l: 0.8 + Math.random() * 0.5, c: pack(jc[0], jc[1], jc[2]), s: 2 + Math.random() * 2 });
+  }
+}
+
+// ------------------------------------------------------------------ audio
+var ac = null, master = null, hissGain = null, noiseBuf = null, lastDigSnd = 0;
+function audioInit() {
+  if (ac || HEADLESS) return;
+  try {
+    var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    ac = new AC(); master = ac.createGain(); master.gain.value = muted ? 0 : 0.8; master.connect(ac.destination);
+    noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+    var d = noiseBuf.getChannelData(0); for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    var src = ac.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    var bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 3200; bp.Q.value = 0.6;
+    hissGain = ac.createGain(); hissGain.gain.value = 0;
+    src.connect(bp); bp.connect(hissGain); hissGain.connect(master); src.start();
+  } catch (e) { ac = null; }
+}
+function noiseBurst(freq, dur, vol, type) {
+  if (!ac) return;
+  var s = ac.createBufferSource(); s.buffer = noiseBuf;
+  var f = ac.createBiquadFilter(); f.type = type || 'lowpass'; f.frequency.value = freq;
+  var g = ac.createGain(); g.gain.setValueAtTime(vol, ac.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
+  s.connect(f); f.connect(g); g.connect(master); s.start(0, Math.random() * 0.5, dur + 0.05);
+}
+function tone(f0, f1, dur, vol, delay) {
+  if (!ac) return;
+  var o = ac.createOscillator(), g = ac.createGain(), t0 = ac.currentTime + (delay || 0);
+  o.type = 'sine'; o.frequency.setValueAtTime(f0, t0); o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+  g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + dur + 0.02);
+}
+function sfx(k) {
+  if (!ac || muted) return;
+  var now = performance.now();
+  if (k === 'dig') { if (now - lastDigSnd < 70) return; lastDigSnd = now; noiseBurst(700 + Math.random() * 600, 0.09, 0.22, 'lowpass'); if (Math.random() < 0.35) noiseBurst(2600, 0.04, 0.07, 'highpass'); }
+  else if (k === 'valve') { tone(220, 140, 0.12, 0.25); noiseBurst(1800, 0.08, 0.1, 'bandpass'); }
+  else if (k === 'pop') { tone(520, 980, 0.14, 0.3); tone(780, 1400, 0.16, 0.18, 0.08); }
+  else if (k === 'win') { [523, 659, 784, 1047].forEach(function (f, i) { tone(f, f * 1.01, 0.3, 0.25, i * 0.1); }); }
+  else if (k === 'fail') { tone(300, 110, 0.5, 0.3); }
+  else if (k === 'undo') { tone(420, 260, 0.1, 0.2); }
+  else if (k === 'rumble') { if (now - lastDigSnd < 120) return; lastDigSnd = now; noiseBurst(220 + Math.random() * 120, 0.22, 0.3, 'lowpass'); }
+  else if (k === 'empty') { tone(160, 110, 0.12, 0.25); noiseBurst(500, 0.08, 0.15, 'lowpass'); }
+}
+function setMuted(m) {
+  muted = m; store('muted', m ? '1' : '0');
+  if (master) master.gain.value = m ? 0 : 0.8;
+}
+function audioFrame() {
+  if (!ac || !hissGain) return;
+  var tgt = muted || status !== 'playing' ? 0 : Math.min(0.13, movedAvg * 0.0009);
+  hissGain.gain.setTargetAtTime(tgt, ac.currentTime, 0.08);
+}
+
+// ------------------------------------------------------------------ rendering
+function lit(c, d) { return pack((c & 255) + d, ((c >> 8) & 255) + d, ((c >> 16) & 255) + d); }
+function renderSim() {
+  var spk = renderTick / 5 | 0, wob = (renderTick >> 2) & 15;
+  for (var y = 0; y < H; y++) {
+    var row = y * W, band = (y >> 3) & 3;
+    for (var x = 0; x < W; x++) {
+      var i = row + x, v = t[i], c;
+      if (v === EMPTY) {
+        if (y >= WALL_TOP && zoneX[x] < 0) c = pitLut[noise[i] >> 6];
+        else if (dugMask[i]) {
+          var wn = 0;
+          if (t[i - W] === DIRT || t[i - W] === LOOSE) wn++;
+          if (x > 0 && (t[i - 1] === DIRT || t[i - 1] === LOOSE)) wn++;
+          if (x < W - 1 && (t[i + 1] === DIRT || t[i + 1] === LOOSE)) wn++;
+          if (y < H - 1 && (t[i + W] === DIRT || t[i + W] === LOOSE)) wn++;
+          c = tunLut[(wn << 8) + noise[i]];
+        } else c = bgLut[(y << 2) + (noise[i] >> 6)];
+      } else if (v === SAND || v === WET) {
+        var aa = a[i], col = aa & 7, f = (aa >> 3) & 7;
+        if (y >= WALL_TOP && mixZone[x]) col = G;
+        if (y > 0 && (t[i - W] === EMPTY || t[i - W] === WATER)) f |= 8;
+        var tl = x > 0 ? t[i - 1] : ROCK, tr = x < W - 1 ? t[i + 1] : ROCK;
+        if (tl === DIRT || tl === ROCK || tr === DIRT || tr === ROCK || tl === LOOSE || tr === LOOSE) f |= 16;
+        if (v === WET) c = wetLut[(col << 6) + f];
+        else { if (((noise[i] + spk) & 127) === 0) f |= 32; c = sandLut2[(col << 6) + f]; }
+      } else if (v === WATER) {
+        c = waterLut[((y > 0 && t[i - W] !== WATER ? 1 : 0) << 4) + ((noise[i] + wob * 9 + x) & 15)];
+      } else if (v === DIRT) {
+        var m = 0;
+        if (y > 0 && t[i - W] !== DIRT && t[i - W] !== ROCK && t[i - W] !== LOOSE) m = 1;
+        else if ((x > 0 && t[i - 1] === EMPTY) || (x < W - 1 && t[i + 1] === EMPTY) || (y < H - 1 && t[i + W] === EMPTY)) m = 2;
+        else if ((x > 1 && t[i - 2] === EMPTY) || (x < W - 2 && t[i + 2] === EMPTY) || (y < H - 2 && t[i + 2 * W] === EMPTY)) m = 3;
+        c = dirtLut[((m * 4 + band) << 8) + noise[i]];
+      } else if (v === LOOSE) {
+        var nl = noise[i], lc = looseLut[nl], unsup = t[i + W] === EMPTY || t[i + W] === WATER;
+        if (unsup && (((nl + (renderTick >> 1)) & 7) < 2)) lc = pack(120, 92, 66);   // crumbling shimmer when nothing holds it up
+        if ((y > 0 && t[i - W] === EMPTY) || (x > 0 && t[i - 1] === EMPTY) || (x < W - 1 && t[i + 1] === EMPTY)) lc = lit(lc, 22);
+        c = lc;
+      } else if (v === FLAP) {
+        c = flapLut[((x * 3 + y * 5) & 31) + ((y > 0 && t[i - W] === EMPTY) ? 28 : 0)];
+      } else {
+        c = rockLut[((y > 0 && t[i - W] === EMPTY ? 1 : 0) << 8) + noise[i]];
+      }
+      buf[i] = c;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+}
+
+function rr(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function rgba(c, al) { return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + al + ')'; }
+function jarColor(J) { return J.mix ? COLS[G] : COLS[J.acc[0]]; }
+
+function symbol(c, x, y, r, fill) {
+  ctx.fillStyle = fill; ctx.beginPath();
+  if (c === WAT) { ctx.moveTo(x, y - r * 1.2); ctx.quadraticCurveTo(x + r * 1.3, y + r * 0.2, x, y + r * 1.1); ctx.quadraticCurveTo(x - r * 1.3, y + r * 0.2, x, y - r * 1.2); }
+  else if (c === Y) ctx.arc(x, y, r, 0, 6.2832);
+  else if (c === B) { ctx.moveTo(x, y - r); ctx.lineTo(x + r * 1.1, y + r * 0.85); ctx.lineTo(x - r * 1.1, y + r * 0.85); ctx.closePath(); }
+  else if (c === R) ctx.rect(x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7);
+  else { ctx.moveTo(x, y - r * 1.15); ctx.lineTo(x + r * 0.9, y); ctx.lineTo(x, y + r * 1.15); ctx.lineTo(x - r * 0.9, y); ctx.closePath(); }
+  ctx.fill();
+}
+
+function drawJar(J, time) {
+  var gx = J.x0 * CELL, gw = (J.x1 - J.x0 + 1) * CELL, gy = SIM_Y + WALL_TOP * CELL, gh = (H - WALL_TOP) * CELL, col = jarColor(J);
+  var cx = gx + gw / 2, i, glow = J.done ? 0.3 + 0.1 * Math.sin(time * 3) : 0;
+  if (J.done || J.flash > 0) {
+    var rg = ctx.createRadialGradient(cx, gy + 10, 4, cx, gy + 10, gw * 0.9 + 20);
+    rg.addColorStop(0, rgba(col, Math.min(0.8, glow + J.flash * 0.5))); rg.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle = rg; ctx.fillRect(gx - 40, gy - 90, gw + 80, 150);
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fillRect(gx, gy, gw, gh);
+  var gr = ctx.createLinearGradient(gx, 0, gx + gw, 0);
+  gr.addColorStop(0, 'rgba(255,255,255,0.22)'); gr.addColorStop(0.12, 'rgba(255,255,255,0.02)'); gr.addColorStop(0.9, 'rgba(255,255,255,0.0)'); gr.addColorStop(1, 'rgba(255,255,255,0.12)');
+  ctx.fillStyle = gr; ctx.fillRect(gx, gy, gw, gh);
+  ctx.strokeStyle = J.done ? rgba(col, 0.95) : 'rgba(255,255,255,0.55)'; ctx.lineWidth = J.done ? 2.5 : 1.5; ctx.strokeRect(gx - 1, gy - 1, gw + 2, gh);
+  // target fill line (90% of target if the pile were flat)
+  var jw = J.x1 - J.x0 + 1, ty = SIM_Y + (H - 0.9 * J.target / jw) * CELL;
+  ctx.setLineDash([5, 4]); ctx.strokeStyle = J.done ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.7)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(gx + 1, ty); ctx.lineTo(gx + gw - 1, ty); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = J.done ? '#ffe680' : 'rgba(255,255,255,0.85)';
+  ctx.beginPath(); ctx.moveTo(gx - 6, ty - 4); ctx.lineTo(gx, ty); ctx.lineTo(gx - 6, ty + 4); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(gx + gw + 6, ty - 4); ctx.lineTo(gx + gw, ty); ctx.lineTo(gx + gw + 6, ty + 4); ctx.closePath(); ctx.fill();
+  // colour tag with shape symbol(s) on the lip
+  var tw = J.mix ? 46 : 26, tx = cx - tw / 2, tyy = gy - 17;
+  rr(tx, tyy, tw, 15, 7); ctx.fillStyle = 'rgba(20,12,34,0.7)'; ctx.fill();
+  if (J.mix) { symbol(Y, cx - 12, tyy + 7.5, 4.2, rgba(COLS[Y], 1)); symbol(B, cx + 12, tyy + 7.5, 4.2, rgba(COLS[B], 1)); ctx.fillStyle = '#fff'; ctx.fillRect(cx - 4, tyy + 7, 8, 1.5); ctx.fillRect(cx - 0.75, tyy + 3.5, 1.5, 8); }
+  else symbol(J.acc[0], cx, tyy + 7.5, 4.6, rgba(col, 1));
+  // ring
+  var cy = SIM_Y + (WALL_TOP - 17) * CELL, rad = 15;
+  ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.arc(cx, cy, rad, 0, 6.2832); ctx.stroke();
+  ctx.strokeStyle = rgba(col, 1); ctx.lineCap = 'round';
+  if (J.disp > 0.003) { ctx.beginPath(); ctx.arc(cx, cy, rad, -1.5708, -1.5708 + 6.2832 * J.disp); ctx.stroke(); }
+  if (J.wrong > 0) {
+    var wf = Math.min(1, J.wrong / ((lv.tol || 0.1) * J.target));
+    ctx.strokeStyle = 'rgba(255,60,60,0.95)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx, cy, rad + 6, -1.5708, -1.5708 + 6.2832 * wf); ctx.stroke();
+  }
+  ctx.lineCap = 'butt';
+  if (J.done) {
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(cx - 6, cy + 0.5); ctx.lineTo(cx - 1.5, cy + 5); ctx.lineTo(cx + 7, cy - 5); ctx.stroke(); ctx.lineCap = 'butt';
+  } else {
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 11px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(Math.round(100 * J.disp) + '', cx, cy + 0.5);
+  }
+  // sparkles
+  var nsp = J.done ? 6 : 2;
+  for (var s = 0; s < nsp; s++) {
+    var ph = time * (0.9 + s * 0.23) + s * 1.7, tws = Math.max(0, Math.sin(ph * 3)), sx = gx + ((s * 37 + 11) % 100) / 100 * gw, sy = gy + 2 + ((s * 53 + 7) % 100) / 100 * 22;
+    if (tws > 0.05) star(sx, sy, 2 + tws * 3, 'rgba(255,255,255,' + (tws * (J.done ? 0.95 : 0.5)) + ')');
+  }
+  // cap pop on completion
+  if (J.flash > 0) {
+    var u = 1 - J.flash, ly = gy - 4 - u * 70 - Math.sin(u * 3.14) * 14;
+    ctx.save(); ctx.globalAlpha = Math.min(1, J.flash * 1.6); ctx.translate(cx, ly + 5); ctx.rotate(u * 1.4);
+    rr(-gw / 2 - 4, -5, gw + 8, 10, 5); ctx.fillStyle = rgba(col, 1); ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = 'rgba(255,255,255,' + (J.flash * 0.3) + ')'; ctx.fillRect(gx, gy, gw, gh);
+  }
+}
+function star(x, y, r, fill) {
+  ctx.fillStyle = fill; ctx.beginPath();
+  ctx.moveTo(x, y - r); ctx.lineTo(x + r * 0.25, y - r * 0.25); ctx.lineTo(x + r, y); ctx.lineTo(x + r * 0.25, y + r * 0.25);
+  ctx.lineTo(x, y + r); ctx.lineTo(x - r * 0.25, y + r * 0.25); ctx.lineTo(x - r, y); ctx.lineTo(x - r * 0.25, y - r * 0.25); ctx.closePath(); ctx.fill();
+}
+
+var WHEEL_Y = 50;
+function drawFaucet(s, time) {
+  var x = (s.x + 0.5) * CELL, l = s.layers[Math.min(s.li, s.layers.length - 1)], col = COLS[l.c], nozY = SIM_Y + SRC_Y * CELL - 3;
+  var pg = ctx.createLinearGradient(x - 9, 0, x + 9, 0);
+  pg.addColorStop(0, '#6c7280'); pg.addColorStop(0.35, '#c8ced9'); pg.addColorStop(1, '#4c5260');
+  ctx.fillStyle = pg; ctx.fillRect(x - 8, 34, 16, nozY - 42);
+  ctx.beginPath(); ctx.moveTo(x - 12, nozY - 10); ctx.lineTo(x + 12, nozY - 10); ctx.lineTo(x + 7, nozY); ctx.lineTo(x - 7, nozY); ctx.closePath(); ctx.fillStyle = pg; ctx.fill();
+  ctx.fillStyle = rgba(col, 1); ctx.fillRect(x - 7, nozY - 3, 14, 3);
+  // supply ring
+  var frac = s.total ? s.left / s.total : 0;
+  ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.arc(x, WHEEL_Y, 17, 0, 6.2832); ctx.stroke();
+  if (frac > 0) { ctx.strokeStyle = rgba(col, 1); ctx.beginPath(); ctx.arc(x, WHEEL_Y, 17, -1.5708, -1.5708 + 6.2832 * frac); ctx.stroke(); }
+  // wheel
+  ctx.fillStyle = s.open ? rgba(col, 1) : (s.left > 0 ? '#e8e4f0' : '#5a566a');
+  ctx.beginPath(); ctx.arc(x, WHEEL_Y, 11, 0, 6.2832); ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 2;
+  for (var k = 0; k < 3; k++) { var an = s.wheel + k * 1.0472; ctx.beginPath(); ctx.moveTo(x + Math.cos(an) * 9, WHEEL_Y + Math.sin(an) * 9); ctx.lineTo(x - Math.cos(an) * 9, WHEEL_Y - Math.sin(an) * 9); ctx.stroke(); }
+  ctx.fillStyle = 'rgba(25,16,40,0.85)'; ctx.beginPath(); ctx.arc(x, WHEEL_Y, 6.5, 0, 6.2832); ctx.fill();
+  if (s.left > 0) symbol(l.c, x, WHEEL_Y, 3.8, rgba(col, 1));
+  // upcoming layers
+  if (s.layers.length > 1) {
+    for (var q = 0; q < s.layers.length; q++) {
+      var px2 = x + 26 + q * 11, cur = q === s.li && s.left > 0, done = q < s.li || s.left <= 0;
+      ctx.globalAlpha = done ? 0.3 : 1; ctx.fillStyle = 'rgba(20,12,34,0.65)'; ctx.beginPath(); ctx.arc(px2, WHEEL_Y, cur ? 6 : 5, 0, 6.2832); ctx.fill();
+      symbol(s.layers[q].c, px2, WHEEL_Y, cur ? 3.6 : 2.8, rgba(COLS[s.layers[q].c], 1)); ctx.globalAlpha = 1;
+    }
+  }
+  if (!s.open && s.left > 0 && status === 'playing') {
+    var pu = 0.5 + 0.5 * Math.sin(time * 5);
+    ctx.strokeStyle = 'rgba(255,255,255,' + (0.35 + 0.5 * pu) + ')'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, WHEEL_Y, 22 + pu * 4, 0, 6.2832); ctx.stroke();
+  }
+}
+
+function drawFlapUI(f, k, time) {
+  if (status !== 'playing') return;
+  var z = flapZone(f), cx = (z[0] + z[2]) / 2, cy = z[3] + 9, flowing = srcs.some(function (s) { return s.open; });
+  var pu = 0.5 + 0.5 * Math.sin(time * (flowing ? 6 : 3)), al = flowing ? 0.45 + 0.4 * pu : 0.25 + 0.25 * pu;
+  // swipe handle under the ramp: two chevrons, the active direction is lit
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 3.2;
+  [-1, 1].forEach(function (d) {
+    var on = f.state === d, x0 = cx + d * 34;
+    ctx.strokeStyle = on ? 'rgba(255,226,138,' + (0.55 + 0.4 * pu) + ')' : 'rgba(255,255,255,' + al * 0.7 + ')';
+    for (var q = 0; q < 2; q++) { var xx = x0 + d * q * 9; ctx.beginPath(); ctx.moveTo(xx - d * 5, cy - 7); ctx.lineTo(xx + d * 3, cy); ctx.lineTo(xx - d * 5, cy + 7); ctx.stroke(); }
+  });
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+  ctx.fillStyle = 'rgba(255,255,255,' + (0.5 + 0.2 * pu) + ')'; ctx.font = 'bold 10px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('СВАЙП', cx, cy + 0.5);
+  if (!f.hinted && (attempts[lvIndex] || 1) <= 1 && timeMs < 9000 && !f.touched) {   // first time: a finger shows the swipe
+    var hx = cx + Math.sin(time * 2.2) * 30; drawHand(hx - 2, cy - 4, Math.cos(time * 2.2) > 0);
+  }
+}
+function drawHand(x, y, press) {
+  ctx.save(); ctx.translate(x, y); var s = press ? 0.88 : 1; ctx.scale(s, s);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(3, 30, 13, 5, 0, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.95)'; ctx.strokeStyle = 'rgba(40,30,60,0.7)'; ctx.lineWidth = 1.5;
+  rr(-6, 0, 12, 26, 6); ctx.fill(); ctx.stroke();
+  rr(-10, 18, 22, 18, 8); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.arc(0, 0, 14, 0, 6.2832); ctx.fill();
+  ctx.restore();
+}
+
+function hintPos(time) {
+  var p = lv.hint, tot = 0, segs = [], i;
+  for (i = 1; i < p.length; i++) { var l = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); segs.push(l); tot += l; }
+  var u = ((time * 0.35) % 1.4) / 1.2; u = Math.min(1, u) * tot;
+  for (i = 0; i < segs.length; i++) { if (u <= segs[i]) { var f = segs[i] ? u / segs[i] : 0; return [p[i][0] + (p[i + 1][0] - p[i][0]) * f, p[i][1] + (p[i + 1][1] - p[i][1]) * f]; } u -= segs[i]; }
+  return p[p.length - 1];
+}
+
+function drawHints(time) {
+  if (status !== 'playing' || !lv.hint) return;
+  var showHint = (lvIndex === 0 && !tutDone && dugTotal < 260) || (dugTotal === 0 && idleT > 7);
+  var tapHint = lvIndex === 0 && !tutDone && dugTotal >= 260 && !srcs[0].ever;
+  if (showHint && !dragging) {
+    ctx.setLineDash([6, 8]); ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 3; ctx.beginPath();
+    lv.hint.forEach(function (p, i) { var X = (p[0] + 0.5) * CELL, Y2 = SIM_Y + p[1] * CELL; if (i) ctx.lineTo(X, Y2); else ctx.moveTo(X, Y2); });
+    ctx.stroke(); ctx.setLineDash([]);
+    var hp = hintPos(time); drawHand((hp[0] + 0.5) * CELL - 2, SIM_Y + hp[1] * CELL - 2, true);
+  } else if (tapHint) {
+    var sx = (srcs[0].x + 0.5) * CELL; drawHand(sx + 4, WHEEL_Y + 2 + Math.sin(time * 6) * 4, Math.sin(time * 6) > 0);
+  }
+}
+
+function circBtn(x, y, r, alpha) { ctx.fillStyle = 'rgba(20,12,34,' + (alpha || 0.55) + ')'; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 1.2; ctx.stroke(); }
+function drawHUD() {
+  // level badge (tap = level select)
+  rr(10, 8, 46, 24, 12); ctx.fillStyle = 'rgba(20,12,34,0.6)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 13px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('LV ' + (lvIndex + 1), 33, 20.5);
+  // dig meter
+  var mx = 74, my = 16, mw = 110, mh = 9, f = Math.max(0, budget / budgetMax), sh = shakeT > 0 ? Math.sin(shakeT * 90) * 3 : 0;
+  var low = f < 0.2 && budget > 0, blink = low ? 0.5 + 0.5 * Math.sin(performance.now() / 120) : 0;
+  if (meterPulse > 0) { rr(mx - 2 + sh, my - 2, mw + 4, mh + 4, 6); ctx.fillStyle = 'rgba(255,190,80,' + (meterPulse * 0.4) + ')'; ctx.fill(); }
+  rr(mx + sh, my, mw, mh, 4.5); ctx.fillStyle = 'rgba(20,12,34,0.65)'; ctx.fill();
+  if (f > 0.005) {
+    var mg = ctx.createLinearGradient(mx, 0, mx + mw, 0); mg.addColorStop(0, low ? '#ff5050' : '#ff9a3c'); mg.addColorStop(1, low ? '#ff8a60' : '#ffe066');
+    rr(mx + 1.5 + sh, my + 1.5, Math.max(6, (mw - 3) * f), mh - 3, 3); ctx.fillStyle = mg; ctx.fill();
+  }
+  ctx.strokeStyle = shakeT > 0 || budget <= 0 ? '#ff5050' : (low ? 'rgba(255,90,90,' + (0.4 + 0.5 * blink) + ')' : 'rgba(255,255,255,0.4)'); ctx.lineWidth = 1.2; rr(mx + sh, my, mw, mh, 4.5); ctx.stroke();
+  // shovel icon
+  circBtn(64, 20.5, 9, 0.6);
+  ctx.strokeStyle = '#d9a35a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(61, 24); ctx.lineTo(67, 16); ctx.stroke();
+  ctx.fillStyle = '#ffd37a'; ctx.beginPath(); ctx.moveTo(66, 14); ctx.lineTo(70, 18); ctx.lineTo(66, 19.5); ctx.closePath(); ctx.fill();
+  // speed x3 toggle
+  var spOn = simSpeed > 1;
+  circBtn(214, 20, 14, spOn ? 0.85 : 0.55);
+  if (spOn) { ctx.strokeStyle = '#ffe28a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(214, 20, 14, 0, 6.2832); ctx.stroke(); }
+  ctx.fillStyle = spOn ? '#ffe28a' : '#fff';
+  ctx.beginPath(); ctx.moveTo(206, 14); ctx.lineTo(213, 20); ctx.lineTo(206, 26); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(213, 14); ctx.lineTo(220, 20); ctx.lineTo(213, 26); ctx.closePath(); ctx.fill();
+  ctx.font = 'bold 8px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('x3', 214, 33);
+  // undo
+  var can = !!(lastStroke && lastStroke.length) && status === 'playing';
+  circBtn(250, 20, 14, can ? 0.6 : 0.3);
+  ctx.strokeStyle = can ? '#fff' : 'rgba(255,255,255,0.3)'; ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = 2.2;
+  ctx.beginPath(); ctx.arc(251, 21, 6, 3.6, 7.6); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(243, 14.5); ctx.lineTo(243, 23); ctx.lineTo(250.5, 19); ctx.closePath(); ctx.fill();
+  // sound
+  circBtn(286, 20, 14);
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(280, 17); ctx.lineTo(284, 17); ctx.lineTo(289, 13); ctx.lineTo(289, 27); ctx.lineTo(284, 23); ctx.lineTo(280, 23); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = muted ? '#ff6060' : '#fff'; ctx.lineWidth = 2;
+  if (muted) { ctx.beginPath(); ctx.moveTo(279, 29); ctx.lineTo(295, 11); ctx.stroke(); }
+  else { ctx.beginPath(); ctx.arc(289, 20, 5, -0.9, 0.9); ctx.stroke(); }
+  // restart
+  circBtn(324, 20, 14);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(324, 20, 6, 0.6, 5.6); ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(329, 12); ctx.lineTo(333, 19); ctx.lineTo(325, 18); ctx.closePath(); ctx.fill();
+  if (debug) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(4, VH - 34, 190, 30);
+    ctx.fillStyle = '#9f9'; ctx.font = '11px monospace'; ctx.textAlign = 'left';
+    ctx.fillText(perf.fps.toFixed(0) + ' fps  sim ' + perf.sim.toFixed(2) + 'ms  draw ' + perf.rend.toFixed(2) + 'ms', 8, VH - 24);
+    ctx.fillText('lost ' + lost + ' dpr ' + dpr + ' ' + canvas.width + 'x' + canvas.height, 8, VH - 11);
+  }
+}
+
+function drawBanner() {
+  if (introT <= 0 || status !== 'playing' || !lv.name) return;
+  var al = Math.min(1, introT / 0.5, (3.2 - introT) / 0.25), dy = (1 - Math.min(1, (3.2 - introT) / 0.3)) * -10;
+  ctx.save(); ctx.globalAlpha = Math.max(0, al); ctx.translate(0, dy);
+  rr(24, 100, 312, 56, 16); ctx.fillStyle = 'rgba(20,12,34,0.78)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#ffe28a'; ctx.font = 'bold 18px system-ui,sans-serif'; ctx.fillText(lv.name, VW / 2, 119);
+  ctx.fillStyle = 'rgba(255,255,255,0.85)'; var fs = 12; ctx.font = fs + 'px system-ui,sans-serif';
+  while (fs > 8 && ctx.measureText(lv.idea).width > 290) { fs -= 0.5; ctx.font = fs + 'px system-ui,sans-serif'; }
+  ctx.fillText(lv.idea, VW / 2, 139);
+  ctx.restore();
+}
+
+var BTN = { next: [232, 404, 34], replay: [96, 404, 22], menu: [146, 404, 22], retry: [140, 404, 34], menu2: [222, 404, 26] };
+function drawBtn(b, kind) {
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.arc(b[0], b[1] + 4, b[2], 0, 6.2832); ctx.fill();
+  var g = ctx.createLinearGradient(0, b[1] - b[2], 0, b[1] + b[2]);
+  if (kind === 'replay' || kind === 'menu') { g.addColorStop(0, '#9aa3ff'); g.addColorStop(1, '#5f68d8'); } else { g.addColorStop(0, '#8aef7a'); g.addColorStop(1, '#2fb84a'); }
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b[0], b[1], b[2], 0, 6.2832); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#fff';
+  if (kind === 'next') { ctx.beginPath(); ctx.moveTo(b[0] - 10, b[1] - 15); ctx.lineTo(b[0] + 15, b[1]); ctx.lineTo(b[0] - 10, b[1] + 15); ctx.closePath(); ctx.fill(); }
+  else if (kind === 'menu') { for (var i = 0; i < 4; i++) { rr(b[0] - 8 + (i % 2) * 9, b[1] - 8 + (i >> 1) * 9, 7, 7, 2); ctx.fill(); } }
+  else { var r = b[2] * 0.42; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.arc(b[0], b[1], r, 0.7, 5.5); ctx.stroke(); ctx.beginPath(); ctx.moveTo(b[0] + r + 5, b[1] - r * 0.6 - 4); ctx.lineTo(b[0] + r + 2, b[1] - r * 0.1 + 6); ctx.lineTo(b[0] + r - 7, b[1] - r * 0.5); ctx.closePath(); ctx.fill(); }
+}
+var FIN = [110, 450, 140, 24];   // 'Закончить' pill (x, y, w, h)
+function drawFinish() {
+  rr(FIN[0], FIN[1], FIN[2], FIN[3], 12); ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.font = '12px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('Закончить', FIN[0] + FIN[2] / 2, FIN[1] + FIN[3] / 2 + 0.5);
+}
+function textS(str, x, y, col) { ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillText(str, x, y + 2); ctx.fillStyle = col; ctx.fillText(str, x, y); }
+function drawOverlay() {
+  var need = status === 'won' ? 0.5 : 0.35;
+  if (status === 'playing' || ovT < need) return;
+  var k = Math.min(1, (ovT - need) / 0.3), e = 1 - Math.pow(1 - k, 3), won = status === 'won';
+  ctx.fillStyle = 'rgba(12,8,24,' + (0.62 * e) + ')'; ctx.fillRect(0, 0, VW, VH);
+  ctx.save(); ctx.translate(VW / 2, 320); ctx.scale(0.8 + 0.2 * e, 0.8 + 0.2 * e); ctx.translate(-VW / 2, -320); ctx.globalAlpha = e;
+  rr(40, 170, 280, 312, 30); var pg = ctx.createLinearGradient(0, 170, 0, 482); pg.addColorStop(0, won ? '#3f2d62' : '#3a2540'); pg.addColorStop(1, '#221636'); ctx.fillStyle = pg; ctx.fill();
+  ctx.strokeStyle = won ? 'rgba(255,224,120,0.6)' : 'rgba(255,255,255,0.3)'; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = '12px system-ui,sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fillText('LV ' + (lvIndex + 1) + '  \u00b7  ' + (lv.name || ''), VW / 2, 194);
+  ctx.font = 'bold 30px system-ui,sans-serif';
+  if (won) {
+    textS('Уровень пройден!', VW / 2, 228, '#fff');
+    for (var s = 0; s < 3; s++) {
+      var ks = Math.max(0, Math.min(1, (ovT - 0.5 - 0.18 * s - 0.15) / 0.3)), pop = ks < 1 ? 1 + Math.sin(ks * 3.14) * 0.5 : 1, on = s < lastStars;
+      star(VW / 2 + (s - 1) * 56, 290 - (s === 1 ? 6 : 0), (on ? 24 : 16) * pop * (ks > 0 ? 1 : 0.01), on ? '#ffd54a' : 'rgba(255,255,255,0.2)');
+    }
+    ctx.font = '13px system-ui,sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fillText((timeMs / 1000).toFixed(1) + ' с  \u00b7  действий: ' + actions + '  \u00b7  попытка ' + (attempts[lvIndex] || 1), VW / 2, 336);
+    ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = '11px system-ui,sans-serif';
+    ctx.fillText(lastStars === 3 ? 'С первого раза!' : 'Звёзды: меньше попыток = больше звёзд', VW / 2, 354);
+    drawBtn(BTN.replay, 'replay'); drawBtn(BTN.menu, 'menu'); drawBtn(BTN.next, 'next'); drawFinish();
+  } else {
+    textS(failReason === 'contam' ? 'Перемешалось!' : failReason === 'budget' ? 'Кончились копки' : failReason === 'sand' ? 'Песка не хватило' : 'Не вышло', VW / 2, 228, '#fff');
+    var rc = failReason === 'contam' ? '#ff6a6a' : '#ffb04a';
+    ctx.fillStyle = rc; ctx.beginPath(); ctx.arc(VW / 2, 286, 24, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#241838'; ctx.font = 'bold 30px system-ui,sans-serif'; ctx.fillText('!', VW / 2, 287);
+    ctx.font = '13px system-ui,sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    var tip = failReason === 'contam' ? 'В банку попал чужой цвет или мусор от обвала.' : failReason === 'budget' ? 'Копай короче и круче. Отмена помогает.' : failReason === 'sand' ? 'Слишком много песка потерялось или застряло.' : '';
+    ctx.fillText(tip, VW / 2, 338);
+    drawBtn(BTN.retry, 'replay'); drawBtn(BTN.menu2, 'menu'); drawFinish();
+  }
+  ctx.restore(); ctx.globalAlpha = 1;
+}
+
+// level select
+var MENU = { x0: 34, y0: 192, step: 60, size: 52, cols: 5 };
+var MFIN = [44, 470, 110, 24], MRESET = [164, 470, 152, 24];
+function menuRect(i) { return [MENU.x0 + (i % MENU.cols) * MENU.step, MENU.y0 + Math.floor(i / MENU.cols) * MENU.step, MENU.size, MENU.size]; }
+function inR(r, x, y) { return x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]; }
+function pill(r, label, hot) {
+  rr(r[0], r[1], r[2], r[3], 12); ctx.fillStyle = hot ? 'rgba(255,226,138,0.18)' : 'rgba(255,255,255,0.1)'; ctx.fill(); ctx.strokeStyle = hot ? 'rgba(255,226,138,0.7)' : 'rgba(255,255,255,0.3)'; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.fillStyle = hot ? '#ffe28a' : 'rgba(255,255,255,0.8)'; ctx.font = '12px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, r[0] + r[2] / 2, r[1] + r[3] / 2 + 0.5);
+}
+var TAGS = ['', '', '', '\u{1F4A7}', '\u{1F6AA}', '\u26CF', '', '', ''];
+function drawMenu() {
+  if (!menuOpen) return;
+  ctx.fillStyle = 'rgba(12,8,24,0.82)'; ctx.fillRect(0, 0, VW, VH);
+  rr(18, 110, 324, 410, 28); ctx.fillStyle = '#2a1c42'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = 'bold 22px system-ui,sans-serif'; ctx.fillStyle = '#fff'; ctx.fillText('Уровни', VW / 2, 142);
+  ctx.font = '11px system-ui,sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillText('1\u20133 разминка  \u00b7  4\u20139 новые механики  \u00b7  10+ классика V2', VW / 2, 166);
+  for (var i = 0; i < LEVELS.length; i++) {
+    var r = menuRect(i), open = i <= reached, cur = i === lvIndex, isNew = i >= NEW0 && i < NEW0 + NEWN;
+    rr(r[0], r[1], r[2], r[3], 13);
+    ctx.fillStyle = open ? (cur ? '#5a46a0' : (isNew ? '#3d4a86' : '#43336f')) : 'rgba(255,255,255,0.07)'; ctx.fill();
+    ctx.strokeStyle = cur ? '#ffe28a' : (isNew && open ? 'rgba(120,200,255,0.55)' : 'rgba(255,255,255,0.2)'); ctx.lineWidth = cur ? 2.5 : 1.2; ctx.stroke();
+    ctx.fillStyle = open ? '#fff' : 'rgba(255,255,255,0.3)'; ctx.font = 'bold 18px system-ui,sans-serif'; ctx.fillText(open ? String(i + 1) : '\u00d7', r[0] + r[2] / 2, r[1] + 20);
+    if (open) for (var s2 = 0; s2 < 3; s2++) star(r[0] + 12 + s2 * 14, r[1] + 40, 4.5, s2 < (stars[i] || 0) ? '#ffd54a' : 'rgba(255,255,255,0.2)');
+  }
+  pill(MFIN, 'Закончить', true); pill(MRESET, 'Сбросить прогресс', false);
+  ctx.font = '10px system-ui,sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillText('звёзды = сколько попыток понадобилось', VW / 2, 508);
+}
+
+function render(time) {
+  renderTick++;
+  ctx.setTransform(sc * dpr, 0, 0, sc * dpr, 0, 0);
+  ctx.fillStyle = '#120c1c'; ctx.fillRect(0, 0, VW, VH);
+  renderSim();
+  // soft look: bilinear upscale of the grid (no hard pixels) + a cheap bloom pass from a 1/4-size copy
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(off, 0, SIM_Y, W * CELL, H * CELL);
+  mctx.imageSmoothingEnabled = true; mctx.drawImage(off, 0, 0, W / 2, H / 2);
+  bctx.imageSmoothingEnabled = true; bctx.drawImage(mid, 0, 0, W / 4, H / 4);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.16; ctx.drawImage(bloom, 0, SIM_Y, W * CELL, H * CELL); ctx.restore();
+  var vg = ctx.createLinearGradient(0, 0, 0, VH); vg.addColorStop(0, 'rgba(0,0,0,0.25)'); vg.addColorStop(0.2, 'rgba(0,0,0,0)'); vg.addColorStop(0.8, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.3)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
+  jars.forEach(function (J) { drawJar(J, time); });
+  srcs.forEach(function (s) { drawFaucet(s, time); });
+  flaps.forEach(function (f, k) { drawFlapUI(f, k, time); });
+  // particles
+  for (var i = 0; i < particles.length; i++) {
+    var P = particles[i], al = Math.min(1, P.l * 2.5);
+    if (P.k === 1) star(P.x, P.y, P.s * (0.6 + P.l), 'rgba(255,245,200,' + al + ')');
+    else { var c = P.c; ctx.fillStyle = 'rgba(' + (c & 255) + ',' + ((c >> 8) & 255) + ',' + ((c >> 16) & 255) + ',' + al + ')'; ctx.fillRect(P.x, P.y, P.s, P.s); }
+  }
+  drawHints(time);
+  if (dragging && status === 'playing') {
+    var bad = budget <= 0, ring = bad ? 'rgba(255,80,80,0.95)' : (flat ? 'rgba(255,170,60,0.95)' : 'rgba(255,255,255,0.9)');
+    if (touchMode) {
+      ctx.setLineDash([3, 4]); ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(fx, fy - 12); ctx.lineTo(px, py + 8); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.beginPath(); ctx.arc(fx, fy, 14, 0, 6.2832); ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.arc(px, py, 2.5 * CELL + 1.5, 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = ring; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(px, py, 2.5 * CELL, 0, 6.2832); ctx.stroke();
+    ctx.fillStyle = ring; ctx.beginPath(); ctx.arc(px, py, 1.6, 0, 6.2832); ctx.fill();
+    ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(px - 13, py); ctx.lineTo(px - 10, py); ctx.moveTo(px + 10, py); ctx.lineTo(px + 13, py); ctx.moveTo(px, py - 13); ctx.lineTo(px, py - 10); ctx.moveTo(px, py + 10); ctx.lineTo(px, py + 13); ctx.stroke();
+    if (flat && !bad) { ctx.font = 'bold 10px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; textS('too flat: sand stops', px, py - 20, '#ffc266'); }
+  }
+  if (flashT > 0) { ctx.fillStyle = 'rgba(255,50,50,' + flashT * 0.3 + ')'; ctx.fillRect(0, 0, VW, VH); }
+  drawHUD();
+  drawBanner();
+  drawOverlay();
+  drawMenu();
+}
+
+// ------------------------------------------------------------------ input
+function toLogical(e) {
+  var r = canvas.getBoundingClientRect();
+  return [(e.clientX - r.left) / r.width * VW, (e.clientY - r.top) / r.height * VH];
+}
+function hit(b, x, y, pad) { return Math.hypot(x - b[0], y - b[1]) <= b[2] + (pad || 0); }
+function restartLevel() {
+  if (!HEADLESS) A.track('restart', { level: lvIndex });
+  loadLevel(lvIndex);
+}
+function nextLevel() {
+  var n = (lvIndex + 1) % LEVELS.length;
+  if (!HEADLESS) A.track('next_level_start', { level: n });
+  loadLevel(n);
+}
+function brushOf(x, y) { return [x, touchMode ? Math.max(SIM_Y + 1, y - BRUSH_DY) : y]; }
+
+canvas.addEventListener('pointerdown', function (e) {
+  e.preventDefault();
+  try { canvas.setPointerCapture(e.pointerId); } catch (er) {}
+  audioInit(); if (ac && ac.state === 'suspended') ac.resume();
+  var p = toLogical(e), x = p[0], y = p[1];
+  if (menuOpen) {
+    if (hit([VW / 2, 154, 30], x, y, 20) && x > 150 && x < 210 && y < 170) { debug = !debug; return; }
+    if (inR(MFIN, x, y)) { menuOpen = false; openSurvey(); return; }
+    if (inR(MRESET, x, y)) { resetProgress(); return; }
+    for (var m = 0; m < LEVELS.length; m++) {
+      var r = menuRect(m);
+      if (m <= reached && inR(r, x, y)) { loadLevel(m); return; }
+    }
+    if (x < 18 || x > 342 || y < 110 || y > 520) menuOpen = false;
+    return;
+  }
+  if (status !== 'playing') {
+    var need = status === 'won' ? 0.5 : 0.35;
+    if (ovT < need + 0.25) return;
+    if (inR(FIN, x, y)) { openSurvey(); return; }
+    if (status === 'won') { if (hit(BTN.next, x, y, 6)) nextLevel(); else if (hit(BTN.replay, x, y, 6)) restartLevel(); else if (hit(BTN.menu, x, y, 6)) menuOpen = true; }
+    else if (hit(BTN.retry, x, y, 6)) restartLevel();
+    else if (hit(BTN.menu2, x, y, 6)) menuOpen = true;
+    return;
+  }
+  if (hit([324, 20, 14], x, y, 8)) { restartLevel(); return; }
+  if (hit([214, 20, 14], x, y, 6)) { toggleSpeed(); return; }
+  if (hit([286, 20, 14], x, y, 8)) { setMuted(!muted); return; }
+  if (hit([250, 20, 14], x, y, 8)) { undoStroke(); return; }
+  if (x < 60 && y < 36) { menuOpen = true; dragging = false; return; }
+  for (var k = 0; k < srcs.length; k++) {
+    if (hit([(srcs[k].x + 0.5) * CELL, WHEEL_Y, 18], x, y, 10)) { if (toggleValve(k)) noteAction('valve'); return; }
+  }
+  for (var gk = 0; gk < flaps.length; gk++) {
+    var gz = flapZone(flaps[gk]);
+    if (x >= gz[0] && x <= gz[2] && y >= gz[1] && y <= gz[3]) { gateDrag = gk; gdx = x; gMoved = false; return; }
+  }
+  touchMode = e.pointerType === 'touch';
+  dragging = true; fx = x; fy = y; var b = brushOf(x, y); px = b[0]; py = b[1]; hasPrev = false; strokeCells = []; dirX = dirY = 0; flat = false;
+  noteAction('dig');
+  digFrom(px, py);
+}, { passive: false });
+function digFrom(x, y) {
+  var cx = x / CELL, cy = (y - SIM_Y) / CELL;
+  if (hasPrev) { dirX = dirX * 0.85 + (cx - ppx); dirY = dirY * 0.85 + (cy - ppy); digLine(ppx, ppy, cx, cy); } else digAt(cx, cy);
+  ppx = cx; ppy = cy; hasPrev = true;
+  flat = Math.hypot(dirX, dirY) > 5 && dirY < Math.abs(dirX) * 0.9;
+}
+function movePt(ev) { var p = toLogical(ev); fx = p[0]; fy = p[1]; var b = brushOf(fx, fy); px = b[0]; py = b[1]; if (status === 'playing') digFrom(px, py); }
+canvas.addEventListener('pointermove', function (e) {
+  if (gateDrag >= 0) {   // gate gesture: swipe left / right while the sand is flowing
+    e.preventDefault(); var gp = toLogical(e), ddx = gp[0] - gdx;
+    if (Math.abs(ddx) > 9 && status === 'playing') { gMoved = true; flapSet(gateDrag, ddx < 0 ? -1 : 1); gdx = gp[0]; }
+    return;
+  }
+  if (!dragging) return; e.preventDefault();
+  var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
+  if (evs && evs.length) evs.forEach(movePt); else movePt(e);
+}, { passive: false });
+function endDrag() { if (dragging && strokeCells.length) lastStroke = strokeCells; strokeCells = []; dragging = false; hasPrev = false; flat = false; }
+function endGate() { if (gateDrag >= 0 && !gMoved && status === 'playing') flapSet(gateDrag, -flaps[gateDrag].state); gateDrag = -1; }
+canvas.addEventListener('pointerup', function () { endGate(); endDrag(); });
+canvas.addEventListener('pointercancel', function () { gateDrag = -1; endDrag(); });
+canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+window.addEventListener('keydown', function (e) {
+  if (surveyOpen) return;
+  if (e.key === 'd' || e.key === 'D') debug = !debug;
+  else if (e.key === 'r' || e.key === 'R') restartLevel();
+  else if (e.key === 'm' || e.key === 'M') setMuted(!muted);
+  else if (e.key === 'u' || e.key === 'U' || ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z'))) undoStroke();
+  else if (e.key === 'l' || e.key === 'L') menuOpen = !menuOpen;
+});
+
+// QA only (?qa=events): drives the real pointer handlers + the survey with synthetic events and prints what analytics recorded
+function qaEvents() {
+  function ptr(type, lx, ly) { var r = canvas.getBoundingClientRect(); canvas.dispatchEvent(new PointerEvent(type, { clientX: r.left + lx / VW * r.width, clientY: r.top + ly / VH * r.height, pointerId: 1, pointerType: 'touch', bubbles: true })); }
+  loadLevel(NEW0); ptr('pointerdown', 214, 20); ptr('pointerup', 214, 20);                    // speed x3
+  loadLevel(NEW0 + 1);                                                                    // gate level: a dig stroke, then a swipe on the gate
+  ptr('pointerdown', 150, 280); ptr('pointermove', 152, 285); ptr('pointermove', 160, 300); ptr('pointerup', 160, 300);
+  var gz = flapZone(flaps[0]), gx = (gz[0] + gz[2]) / 2, gy = (gz[1] + gz[3]) / 2;
+  ptr('pointerdown', gx, gy); ptr('pointermove', gx + 14, gy); ptr('pointermove', gx + 30, gy); ptr('pointerup', gx + 30, gy);
+  loadLevel(NEW0, false); autoSolve(); while (status === 'playing' && timeMs < 60000) update(1 / 60);   // water + wet sand, completes
+  loadLevel(NEW0 + 2); autoSolve(); for (var q = 0; q < 400; q++) update(1 / 60);                         // cave-in
+  loadLevel(NEW0 + 3); actions = 1;                                                       // leaves a started level -> level_quit
+  openSurvey();
+  [].forEach.call(surveyEl.querySelectorAll('.row'), function (row) { row.children[row.children.length > 3 ? 3 : 0].click(); });
+  surveyEl.querySelector('#svok').click();
+  var ev = A.all('sand-channel-v3'), names = {}; ev.forEach(function (e) { names[e.event] = (names[e.event] || 0) + 1; });
+  var pre = document.createElement('pre'); pre.id = 'qaout';
+  pre.textContent = 'EVENTS ' + JSON.stringify(names) + '\nMECH ' + JSON.stringify(ev.filter(function (e) { return e.event === 'mechanic_use'; }).map(function (e) { return e.kind; })) + '\nSURVEY ' + JSON.stringify(ev.filter(function (e) { return e.event === 'quit_survey'; })) + '\nSESSION ' + JSON.stringify(ev.filter(function (e) { return e.event === 'session_start'; })) + '\nQUIT ' + JSON.stringify(ev.filter(function (e) { return e.event === 'level_quit'; })) + '\nCAVE ' + qaCave + ' status ' + status + ' lvl ' + lvIndex + '\nLS ' + Object.keys(localStorage).join(',');
+  document.body.appendChild(pre);
+}
+function toggleSpeed() {
+  simSpeed = simSpeed > 1 ? 1 : 3;
+  if (simSpeed > 1) mech('speed');
+  sfx('valve');
+}
+function resetProgress() {
+  if (!PREVIEW) ['reached', 'stars', 'tut', 'first'].forEach(function (k) { try { localStorage.removeItem(PFX + k); } catch (e) {} });
+  reached = 0; stars = {}; tutDone = false; attempts = {}; loadLevel(0);
+}
+
+// ------------------------------------------------------------------ quit survey (DOM overlay): 'Закончить'
+var surveyEl = null;
+function openSurvey() {
+  if (surveyEl || HEADLESS) return;
+  surveyOpen = true; dragging = false; gateDrag = -1;
+  var done = []; for (var i = 0; i < LEVELS.length; i++) if (stars[i] > 0) done.push(i);
+  var ans = { reason: '', interest: 0, ret: '', fav: '' };
+  var el = document.createElement('div'); surveyEl = el;
+  el.style.cssText = 'position:fixed;inset:0;z-index:99;background:rgba(12,8,24,.9);display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;color:#fff;touch-action:manipulation;overflow:auto';
+  function chips(key, items) {
+    return '<div class="row" data-k="' + key + '">' + items.map(function (it) { return '<button data-v="' + it[0] + '">' + it[1] + '</button>'; }).join('') + '</div>';
+  }
+  var favs = done.map(function (i) { return [String(i + 1), (i + 1) + '. ' + LEVELS[i].name]; }); favs.push(['none', 'никакой']);
+  el.innerHTML = '<style>.sv{width:min(92vw,360px);background:#2a1c42;border:2px solid rgba(255,255,255,.25);border-radius:22px;padding:16px 16px 14px;box-sizing:border-box;margin:8px}.sv h3{margin:0 0 8px;font-size:18px}.sv p{margin:10px 0 5px;font-size:13px;opacity:.85}.row{display:flex;flex-wrap:wrap;gap:6px}.row button{background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:14px;padding:7px 11px;font-size:13px}.row button.on{background:#ffe28a;color:#241838;border-color:#ffe28a}.act{display:flex;gap:8px;margin-top:14px}.act button{flex:1;border-radius:14px;border:0;padding:11px;font-size:14px}#svok{background:#7be06a;color:#10260e;font-weight:700}#svno{background:rgba(255,255,255,.12);color:#fff}</style>' +
+    '<div class="sv"><h3>Закончить игру</h3>' +
+    '<p>Почему заканчиваешь?</p>' + chips('reason', [['скучно', 'скучно'], ['непонятно', 'непонятно'], ['устал', 'устал'], ['всё понял', 'всё понял'], ['другое', 'другое']]) +
+    '<p>Насколько интересно? (1 \u2014 нет, 5 \u2014 очень)</p>' + chips('interest', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5']]) +
+    '<p>Вернёшься поиграть ещё?</p>' + chips('ret', [['yes', 'да'], ['maybe', 'может'], ['no', 'нет']]) +
+    '<p>Какой уровень понравился больше всего?</p>' + (done.length ? chips('fav', favs) : '<div style="font-size:12px;opacity:.6">пока нет пройденных уровней</div>') +
+    '<div class="act"><button id="svno">Назад в игру</button><button id="svok">Отправить</button></div></div>';
+  document.body.appendChild(el);
+  ['pointerdown', 'pointerup', 'pointermove', 'click', 'touchstart'].forEach(function (ev) { el.addEventListener(ev, function (e) { e.stopPropagation(); }); });
+  el.addEventListener('click', function (e) {
+    var b = e.target; if (b.tagName !== 'BUTTON') return;
+    if (b.id === 'svno') { closeSurvey(); return; }
+    if (b.id === 'svok') {
+      leaveLevel('finish');
+      A.track('quit_survey', { reason: ans.reason, interest: ans.interest, 'return': ans.ret, favLevel: ans.fav, level: lvIndex, levelsDone: done.length, daysSinceFirst: daysSinceFirst });
+      el.querySelector('.sv').innerHTML = '<h3>Спасибо!</h3><p>Ответы сохранены. Можно закрыть вкладку или вернуться в игру.</p><div class="act"><button id="svno">В игру</button></div>';
+      return;
+    }
+    var row = b.parentNode; if (!row || !row.getAttribute('data-k')) return;
+    var k = row.getAttribute('data-k'), v = b.getAttribute('data-v');
+    [].forEach.call(row.children, function (c) { c.className = ''; }); b.className = 'on';
+    if (k === 'interest') ans.interest = parseInt(v, 10); else ans[k] = v;
+  });
+}
+function closeSurvey() { if (surveyEl) { surveyEl.parentNode.removeChild(surveyEl); surveyEl = null; } surveyOpen = false; }
+window.addEventListener('pagehide', function () { leaveLevel('unload'); });
+
+// ------------------------------------------------------------------ loop
+var lastT = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  var dt = Math.min(0.05, (now - lastT) / 1000 || 0.016); lastT = now;
+  frameTimes.push(now); while (frameTimes.length > 60) frameTimes.shift();
+  if (frameTimes.length > 5) perf.fps = (frameTimes.length - 1) * 1000 / (now - frameTimes[0]);
+  if (!surveyOpen && !window.__freeze) update(dt);
+  var r0 = performance.now();
+  render(now / 1000);
+  perf.rend += ((performance.now() - r0) - perf.rend) * 0.1;
+  audioFrame();
+}
+
+// ------------------------------------------------------------------ QA API
+function autoWin() { if (status === 'playing') endLevel(true); return state(); }
+function autoFail() { if (status === 'playing') endLevel(false, 'debug'); return state(); }
+function autoSolve() { solver = { ops: lv.sol.slice(), i: 0, wait: null }; return state(); }
+function solveCheck(i) {
+  loadLevel(i, true); autoSolve();
+  var f = 0; while (f < 9000 && status === 'playing') { update(1 / 60); f++; }
+  var s = state(); s.frames = f; return s;
+}
+window.__game = {
+  levels: LEVELS.length, data: LEVELS, undo: undoStroke, renderOnce: function (tm) { render(tm || 0); }, step: function (n) { while (n-- > 0) update(1 / 60); return state(); }, openMenu: function (v) { menuOpen = !!v; }, loadLevel: loadLevel, state: state, autoWin: autoWin, autoFail: autoFail, autoSolve: autoSolve,
+  solveCheck: solveCheck, restart: restartLevel, next: nextLevel,
+  dump: function (x0, y0, x1, y1, sx, sy) {   // QA: ascii view of the grid (. empty, # dirt, @ rock, s sand, w water, W wet sand, l loose, f flap, r rubble)
+    var o = [], ch = ['.', '#', '@', 's', '~', 'W', 'l', 'f']; sx = sx || 1; sy = sy || 1;
+    for (var y = y0; y <= y1; y += sy) { var r = ''; for (var x = x0; x <= x1; x += sx) { var i = y * W + x, v = t[i]; r += (v === SAND && (a[i] & 7) === RUB) ? 'r' : (v === SAND ? 'sbRGyx'[0] : ch[v]); } o.push(r); }
+    return o.join('\n');
+  },
+  newStart: NEW0, newCount: NEWN, setSpeed: function (v) { simSpeed = v; }, flap: function (k, st) { return flapSet(k, st, true); },
+  solveNew: function () { var o = []; for (var q = NEW0; q < NEW0 + NEWN; q++) { var r = solveCheck(q); o.push({ level: q, id: LEVELS[q].id, status: r.status, reason: r.reason, jars: r.jars.map(function (J) { return J.own + '/' + J.wrong; }), frames: r.frames }); } return o; },
+  setDebug: function (v) { debug = !!v; }, perf: function () { return { fps: perf.fps, simMs: perf.sim, rendMs: perf.rend }; }
+};
+
+var startLv = reached;
+try { var qs = new URLSearchParams(location.search); if (qs.get('unlock')) reached = LEVELS.length - 1;   // ?unlock=1 opens the whole level menu (testing)
+ if (qs.get('level') != null) startLv = parseInt(qs.get('level'), 10) || 0; if (qs.get('debug')) debug = true; } catch (e) {}
+loadLevel(Math.min(startLv, LEVELS.length - 1));
+try {   // QA only: ?qa=solve&steps=N solves the level through the real rules, steps N frames and freezes the picture (for screenshots)
+  if (qs.get('qa') === 'solve') { autoSolve(); window.__freeze = true; var qn = parseInt(qs.get('steps') || '200', 10); while (qn-- > 0) update(1 / 60); }
+  if (qs.get('qa') === 'events') qaEvents();
+  if (qs.get('qa') === 'perf') {   // QA only: ms per frame (sim at x3 + full render) with water + sand on screen
+    var pre2 = document.createElement('pre'); pre2.id = 'qaout'; document.body.appendChild(pre2); var out2 = [];
+    [NEW0, NEW0 + 4, NEW0 + 5].forEach(function (li) {
+      loadLevel(li, true); autoSolve(); simSpeed = 3; for (var z = 0; z < 150; z++) update(1 / 60);
+      var tt = performance.now(), nn = 90; for (var z2 = 0; z2 < nn; z2++) { update(1 / 60); render(z2 / 60); }
+      out2.push(LEVELS[li].id + ' status ' + status + ' ms/frame(sim x3 + render) ' + ((performance.now() - tt) / nn).toFixed(2));
+    });
+    pre2.textContent = out2.join('\n');
+  }
+  if (qs.get('menu')) { reached = LEVELS.length; menuOpen = true; }
+  if (qs.get('survey')) setTimeout(openSurvey, 50);
+  else if (qs.get('qa') === 'steps') { window.__freeze = true; var qn2 = parseInt(qs.get('steps') || '0', 10); while (qn2-- > 0) update(1 / 60); }
+} catch (e) {}
+if (!HEADLESS) requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
